@@ -8,7 +8,7 @@
     "test": "evidence build",
     "sources": "evidence sources",
     "preview": "evidence preview",
-    "data": "curl -L -o crashes.parquet https://github.com/rafaelmorenoco/Crash-Injury-Dashboard-Backend/releases/latest/download/crashes.parquet"
+    "data": "curl -L -o crashes.parquet https://github.com/rafaelmorenoco/Crash-Injury-Dashboard-Backend/releases/latest/download/crashes-beta.parquet"
   },
   "engines": {
     "npm": ">=7.0.0",

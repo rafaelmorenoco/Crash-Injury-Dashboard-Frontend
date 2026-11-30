@@ -806,7 +806,7 @@ description="By default, there is a two-day lag after the latest update"
     title="Road User"
     multiple=true
     selectAllByDefault=true
-    description="*Only fatal"
+    description="*Limited historical coverage"
 />
 
 <Dropdown 

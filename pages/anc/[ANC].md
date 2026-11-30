@@ -408,7 +408,7 @@ defaultValue={
     title="Road User"
     multiple=true
     selectAllByDefault=true
-    description="*Only fatal"
+    description="*Limited historical coverage"
 />
 
 <Dropdown 

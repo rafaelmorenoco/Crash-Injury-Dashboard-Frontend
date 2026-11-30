@@ -468,8 +468,6 @@ WITH
     SELECT DISTINCT MODE
     FROM crashes.crashes
     WHERE WARD IN ${inputs.ward_selection.value}
-      AND MODE NOT LIKE 'Motorcyclist%'
-      AND MODE NOT LIKE 'Scooterist%'
   ),
   current_period AS (
     SELECT 
@@ -625,8 +623,6 @@ WITH
     modes_and_severities AS (
         SELECT DISTINCT MODE
         FROM crashes.crashes
-        WHERE MODE NOT LIKE 'Motorcyclist%'
-          AND MODE NOT LIKE 'Scooterist%'
     ),
     current_period AS (
         SELECT 
@@ -1011,7 +1007,7 @@ echartsOptions={{animation: false}}
       title="Fatalities Date Range"
     />
     <DataTable data={period_comp_fatal} totalRow sort="current_period_sum desc" wrapTitles rowShading title="Fatalities:">
-      <Column id="MODE" title="Road User" description="*Fatal Only" wrap=true totalAgg="Total"/>
+      <Column id="MODE" title="Road User" description="*Limited historical coverage" wrap=true totalAgg="Total"/>
       <Column id="current_period_sum" title="{period_comp_fatal[0].current_period_range}"/>
       <Column id="prior_period_sum" title="{period_comp_fatal[0].prior_period_range}"/>
       <Column id="difference" contentType="delta" downIsGood title="Diff"/>
@@ -1019,7 +1015,7 @@ echartsOptions={{animation: false}}
     </DataTable>
 
     <Note>
-        *Fatal only.
+        *Motorcyclist and Scooterist: fatalities cover all years, while injury data is newer. Scooterist injuries are available from 2021 onward, and Motorcyclist pre-2021 injury coverage is being verified.
     </Note>
 
     <div style="font-size: 14px;">
@@ -1122,7 +1118,7 @@ echartsOptions={{animation: false}}
       title="Major Injuries Date Range"
       />    
       <DataTable data={period_comp_major} totalRow sort="current_period_sum desc" wrapTitles rowShading title="Major Injuries:">
-      <Column id="MODE" title="Road User" description="*Fatal Only" wrap=true totalAgg="Total"/>
+      <Column id="MODE" title="Road User" description="*Limited historical coverage" wrap=true totalAgg="Total"/>
       <Column id="current_period_sum" title="{period_comp_major[0].current_period_range}"/>
       <Column id="prior_period_sum" title="{period_comp_major[0].prior_period_range}"/>
       <Column id="difference" contentType="delta" downIsGood title="Diff"/>

@@ -1,16 +1,24 @@
 name: Deploy Test Version to Beta Repo
 
+# Pushes the beta branch to dcvisionzero/Crash-Injury-Dashboard-Beta, whose own
+# workflow builds the beta site with crashes-beta.parquet (Motorcyclist* and
+# Scooterist* injuries). Runs by hand, or when the EGH beta backend finishes
+# (repository_dispatch "update-beta").
+
 on:
-  workflow_dispatch: # Manual trigger only
+  workflow_dispatch:
+  repository_dispatch:
+    types: [update-beta]
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # Restrict execution to ONLY the beta branch
-    if: github.ref == 'refs/heads/beta'
-    
+    # By hand: only from the beta branch. A dispatch always runs on the default
+    # branch, so it is allowed here and the checkout below picks beta explicitly.
+    if: github.event_name == 'repository_dispatch' || github.ref == 'refs/heads/beta'
+
     steps:
-      # 1. Checkout your personal repository on branch beta.
+      # 1. Checkout the beta branch.
       - name: Checkout personal repository
         uses: actions/checkout@v3
         with:
@@ -22,17 +30,21 @@ jobs:
         run: |
           mkdir deploy
           git archive HEAD | tar -x -C deploy
-          
+
           # Remove files/folders that should NOT be deployed.
           rm -f deploy/evidence.config.yaml
           rm -rf deploy/package
-          rm -rf deploy/.github/workflows/deploy-to-beta.yml
+          rm -rf deploy/.github/workflows/deploy-to-org-beta.yml
 
           # Update the /pages files using sed for the BETA base path:
           sed -i "s#'/hexgrid/' || h.GRID_ID AS link#'/Crash-Injury-Dashboard-Beta/hexgrid/' || h.GRID_ID AS link#g" deploy/pages/hexgrid/index.md
           sed -i "s#'/anc/' || a.ANC AS link#'/Crash-Injury-Dashboard-Beta/anc/' || a.ANC AS link#g" deploy/pages/anc/index.md
           sed -i "s#'/smd/' || smd_2023.SMD AS link#'/Crash-Injury-Dashboard-Beta/smd/' || smd_2023.SMD AS link#g" deploy/pages/anc/[ANC].md
           sed -i "s#'/smd/' || a.SMD AS link#'/Crash-Injury-Dashboard-Beta/smd/' || a.SMD AS link#g" deploy/pages/smd/index.md
+
+          # Always change something, so the push triggers a rebuild with the
+          # latest crashes-beta.parquet even when the page code is unchanged.
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > deploy/beta-data-version.txt
 
       # 3. Clone the destination organization beta repository.
       - name: Clone Organization Repository
@@ -56,7 +68,6 @@ jobs:
       - name: Commit and Push Changes
         working-directory: org_repo
         run: |
-          # Ensure we are on (or create) the main branch.
           git checkout -B main
           git config user.name "GitHub Actions"
           git config user.email "actions@github.com"
