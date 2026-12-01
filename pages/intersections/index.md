@@ -761,7 +761,7 @@ defaultValue={['Fatal', 'Major', 'Minor']}
         </DataTable>
 
         <DataTable data={sel_crashes} rows=all search=true rowShading=true wrapTitles=true
-            groupBy=year_group groupType=accordion subtotals=true groupsOpen={sel_groups_open[0].open}
+            groupBy=year_group sort="year_group desc" groupType=accordion subtotals=true groupsOpen={sel_groups_open[0].open}
             title="Fatalities and Injuries ({sel_crashes.length})">
             <!-- The year row shows "2025 (10)" in the first column; the rows show their own dates. -->
             <Column id=REPORTDATE title="Date" fmt='mm/dd/yy hh:mm'/>
@@ -913,7 +913,7 @@ defaultValue={['Fatal', 'Major', 'Minor']}
         </DataTable>
 
         <DataTable data={sel_years} rows=all search=true rowShading=true wrapTitles=true
-            groupBy=year_group groupType=accordion subtotals=true groupsOpen=false
+            groupBy=year_group sort="year_group desc" groupType=accordion subtotals=true groupsOpen=false
             title="Fatalities and Injuries by Year, {sel_years[0].window_label}">
             <!-- Each year row shows "2025 YTD (7)" and its Injury Score; expand it to see the rows. -->
             <Column id=REPORTDATE title="Date" fmt='mm/dd/yy hh:mm'/>
