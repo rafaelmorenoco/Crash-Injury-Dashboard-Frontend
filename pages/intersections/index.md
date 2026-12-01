@@ -662,6 +662,9 @@ defaultValue={['Fatal', 'Major', 'Minor']}
                 ]} />
         </BaseMap>
         <Note>Each dot is an intersection or a block. The purple lines represent DC's High Injury Network.</Note>
+        <Note>
+            The latest crash record in the dataset is from <Value data={last_record} column="latest_record"/> and the data was last updated on <Value data={last_record} column="latest_update"/> hrs.
+        </Note>
     </Group>
     <Group>
         <div style="font-size: 14px; margin-bottom: 4px;">
@@ -808,6 +811,9 @@ defaultValue={['Fatal', 'Major', 'Minor']}
             {/if}
         </BaseMap>
         <Note>Each dot is an intersection or a block whose Injury Score changed. The purple lines represent DC's High Injury Network.</Note>
+        <Note>
+            The latest crash record in the dataset is from <Value data={last_record} column="latest_record"/> and the data was last updated on <Value data={last_record} column="latest_update"/> hrs.
+        </Note>
     </Group>
     <Group>
         <div style="font-size: 14px; margin-bottom: 4px;">
@@ -833,7 +839,8 @@ defaultValue={['Fatal', 'Major', 'Minor']}
                 // shaded with the change map's scale and range, so a cell matches its dot
                 { id: 'difference',    title: 'Diff', fmt: 'delta',
                   colorscale: ['#00a3c4', '#f7f7f7', '#c2187a'],
-                  colorMin: -(yoy_map[0]?.diff_abs ?? 1), colorMax: (yoy_map[0]?.diff_abs ?? 1) }
+                  colorMin: -(yoy_map[0]?.diff_abs ?? 1), colorMax: (yoy_map[0]?.diff_abs ?? 1),
+                  colorText: '#000000' }
             ]}
         />
         <Note>
@@ -927,9 +934,6 @@ defaultValue={['Fatal', 'Major', 'Minor']}
 </Tab>
 </Tabs>
 
-<Note>
-    The latest crash record in the dataset is from <Value data={last_record} column="latest_record"/> and the data was last updated on <Value data={last_record} column="latest_update"/> hrs.
-</Note>
 
 <div id="how-to-use">
 {#key howToKey}
