@@ -41,8 +41,8 @@ sidebar_link: false
 
   Selection wiring (same as pages/impaired-driving):
     map click (either map tab) -> inputs.loc_select.LOCATION_ID -> narrows loc_base and yoy_base
-    table click -> inputs.loc_pick (ranking) or inputs.loc_pick_yoy (comparison)
-    selected_loc: the one location a click or a pick narrows to, from either table
+    table click (either tab's table) -> inputs.loc_pick (one input: only the open tab's table exists)
+    selected_loc: the one location a click or a pick narrows to
 
   Comparison tabs: Injury Score this period vs the same dates one year earlier
   (whole years back for ranges over a year), see the periods query.
@@ -377,8 +377,10 @@ ORDER BY ABS(difference) DESC, location_name
 ```
 
 ```sql sel_id
--- The one location a map click or a pick in either table narrows to (no row
--- otherwise). Picks are WHERE fragments on LOCATION_ID, so they run against the
+-- The one location a map click or a table pick narrows to (no row otherwise).
+-- Both tabs' tables write the same input, loc_pick: only the open tab's table
+-- exists, and an input whose table was never drawn has no value at all, which
+-- broke this query until the Year Over Year tab had been opened once. Picks are WHERE fragments on LOCATION_ID, so they run against the
 -- plain location list, which keeps the detail queries from re-running the
 -- ranking and the comparison.
 WITH ids AS (
@@ -389,14 +391,7 @@ WITH ids AS (
             ELSE TRUE
            END)
 ),
-pick_rank AS (SELECT LOCATION_ID FROM ids WHERE ${inputs.loc_pick}),
-pick_yoy  AS (SELECT LOCATION_ID FROM ids WHERE ${inputs.loc_pick_yoy}),
-chosen AS (
-    SELECT LOCATION_ID FROM pick_rank WHERE (SELECT COUNT(*) FROM pick_rank) = 1
-    UNION
-    SELECT LOCATION_ID FROM pick_yoy  WHERE (SELECT COUNT(*) FROM pick_yoy) = 1
-      AND (SELECT COUNT(*) FROM pick_rank) <> 1
-)
+chosen AS (SELECT LOCATION_ID FROM ids WHERE ${inputs.loc_pick})
 SELECT LOCATION_ID FROM chosen WHERE (SELECT COUNT(*) FROM chosen) = 1
 ```
 
@@ -667,6 +662,9 @@ defaultValue={['Fatal', 'Major', 'Minor']}
                 ]} />
         </BaseMap>
         <Note>Each dot is an intersection or a block. The purple lines represent DC's High Injury Network.</Note>
+        <Note>
+            The latest crash record in the dataset is from <Value data={last_record} column="latest_record"/> and the data was last updated on <Value data={last_record} column="latest_update"/> hrs.
+        </Note>
     </Group>
     <Group>
         <div style="font-size: 14px; margin-bottom: 4px;">
@@ -763,7 +761,7 @@ defaultValue={['Fatal', 'Major', 'Minor']}
         </DataTable>
 
         <DataTable data={sel_crashes} rows=all search=true rowShading=true wrapTitles=true
-            groupBy=year_group groupType=accordion subtotals=true groupsOpen={sel_groups_open[0].open}
+            groupBy=year_group sort="year_group desc" groupType=accordion subtotals=true groupsOpen={sel_groups_open[0].open}
             title="Fatalities and Injuries ({sel_crashes.length})">
             <!-- The year row shows "2025 (10)" in the first column; the rows show their own dates. -->
             <Column id=REPORTDATE title="Date" fmt='mm/dd/yy hh:mm'/>
@@ -813,6 +811,9 @@ defaultValue={['Fatal', 'Major', 'Minor']}
             {/if}
         </BaseMap>
         <Note>Each dot is an intersection or a block whose Injury Score changed. The purple lines represent DC's High Injury Network.</Note>
+        <Note>
+            The latest crash record in the dataset is from <Value data={last_record} column="latest_record"/> and the data was last updated on <Value data={last_record} column="latest_update"/> hrs.
+        </Note>
     </Group>
     <Group>
         <div style="font-size: 14px; margin-bottom: 4px;">
@@ -824,7 +825,7 @@ defaultValue={['Fatal', 'Major', 'Minor']}
         {#if yoy_base.length > 0}
         <SelectableTable
             data={yoy_base}
-            name=loc_pick_yoy
+            name=loc_pick
             valueCol=LOCATION_ID
             itemLabel=locations
             rows=12
@@ -838,7 +839,8 @@ defaultValue={['Fatal', 'Major', 'Minor']}
                 // shaded with the change map's scale and range, so a cell matches its dot
                 { id: 'difference',    title: 'Diff', fmt: 'delta',
                   colorscale: ['#00a3c4', '#f7f7f7', '#c2187a'],
-                  colorMin: -(yoy_map[0]?.diff_abs ?? 1), colorMax: (yoy_map[0]?.diff_abs ?? 1) }
+                  colorMin: -(yoy_map[0]?.diff_abs ?? 1), colorMax: (yoy_map[0]?.diff_abs ?? 1),
+                  colorText: '#000000' }
             ]}
         />
         <Note>
@@ -911,7 +913,7 @@ defaultValue={['Fatal', 'Major', 'Minor']}
         </DataTable>
 
         <DataTable data={sel_years} rows=all search=true rowShading=true wrapTitles=true
-            groupBy=year_group groupType=accordion subtotals=true groupsOpen=false
+            groupBy=year_group sort="year_group desc" groupType=accordion subtotals=true groupsOpen=false
             title="Fatalities and Injuries by Year, {sel_years[0].window_label}">
             <!-- Each year row shows "2025 YTD (7)" and its Injury Score; expand it to see the rows. -->
             <Column id=REPORTDATE title="Date" fmt='mm/dd/yy hh:mm'/>
@@ -932,9 +934,6 @@ defaultValue={['Fatal', 'Major', 'Minor']}
 </Tab>
 </Tabs>
 
-<Note>
-    The latest crash record in the dataset is from <Value data={last_record} column="latest_record"/> and the data was last updated on <Value data={last_record} column="latest_update"/> hrs.
-</Note>
 
 <div id="how-to-use">
 {#key howToKey}

@@ -19,7 +19,7 @@
   export let name;
   export let valueCol;
   export let multiple = false;
-  export let columns = undefined;         // [{id,title?,fmt?,align?,downIsGood?,deltaColors?,colorscale?,sub?}]
+  export let columns = undefined;         // [{id,title?,fmt?,align?,downIsGood?,deltaColors?,colorscale?,colorText?,sub?}]
                                           // sub: id of a column shown as a small second line
                                           //      under this cell (e.g. a ward under a hexagon)
   export let initialSort = undefined;     // {col,dir}
@@ -166,7 +166,8 @@
       out[c.id] = {
         min: c.colorMin ?? Math.min(...vals),
         max: c.colorMax ?? Math.max(...vals),
-        stops: Array.isArray(c.colorscale) ? c.colorscale : DEFAULT_SCALE
+        stops: Array.isArray(c.colorscale) ? c.colorscale : DEFAULT_SCALE,
+        text: c.colorText            // optional fixed text color (default: by contrast)
       };
     }
     return out;
@@ -176,8 +177,8 @@
     if (!range || !Number.isFinite(n) || range.max === range.min) return '';
     const t = Math.min(1, Math.max(0, (n - range.min) / (range.max - range.min)));
     const bg = interpolate(range.stops, t);
-    const fg = contrast(bg, hexToRgb(TEXT_DARK)) < contrast(bg, hexToRgb(TEXT_LIGHT)) + 0.5
-      ? TEXT_LIGHT : TEXT_DARK;
+    const fg = range.text ?? (contrast(bg, hexToRgb(TEXT_DARK)) < contrast(bg, hexToRgb(TEXT_LIGHT)) + 0.5
+      ? TEXT_LIGHT : TEXT_DARK);
     return `background:${rgbToHex(bg)};color:${fg};`;
   }
 </script>
