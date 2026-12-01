@@ -515,6 +515,21 @@ FROM rows
 ORDER BY y DESC, REPORTDATE DESC
 ```
 
+```sql sel_years_summary
+-- One row per year for the Year Over Year detail: counts and Injury Score,
+-- from the same windows as sel_years (years with none are left out there too).
+SELECT
+    regexp_replace(year_group, ' \(\d+\)$', '') AS year,
+    SUM(CASE WHEN severity = 'Fatal' THEN 1 ELSE 0 END) AS fatal,
+    SUM(CASE WHEN severity = 'Major' THEN 1 ELSE 0 END) AS major,
+    SUM(CASE WHEN severity = 'Minor' THEN 1 ELSE 0 END) AS minor,
+    COUNT(DISTINCT CCN) AS crashes,
+    SUM(score) AS score
+FROM ${sel_years}
+GROUP BY year_group
+ORDER BY MIN(REPORTDATE) DESC
+```
+
 
 Ranks intersections and blocks in DC by the road users injured in crashes there. It uses DDOT's High Injury Network severity score (<a href="#how-to-use" on:click|preventDefault={openHowTo}>see more</a>). Use the **Road User** filter to focus on one group, for example pedestrians.
 
@@ -619,7 +634,7 @@ defaultValue={['Fatal', 'Major', 'Minor']}
      made the comparison tab open first. Only the active tab is drawn, so each tab has its
      own map, table and detail panel. -->
 <Tabs>
-<Tab id="current" label="Injury Score" selected>
+<Tab id="current" label="Ranking" selected>
 
 <div class="invert-on-mobile">
 <Grid cols=2>
@@ -820,8 +835,10 @@ defaultValue={['Fatal', 'Major', 'Minor']}
                 { id: 'location_name', title: 'Location', sub: 'loc_sub' },
                 { id: 'cur_pts',       title: periods[0].current_label, fmt: 'num' },
                 { id: 'pri_pts',       title: periods[0].prior_label, fmt: 'num' },
-                { id: 'difference',    title: 'Diff', fmt: 'delta', downIsGood: true,
-                  deltaColors: { good: '#0e7490', bad: '#a21caf' } }
+                // shaded with the change map's scale and range, so a cell matches its dot
+                { id: 'difference',    title: 'Diff', fmt: 'delta',
+                  colorscale: ['#00a3c4', '#f7f7f7', '#c2187a'],
+                  colorMin: -(yoy_map[0]?.diff_abs ?? 1), colorMax: (yoy_map[0]?.diff_abs ?? 1) }
             ]}
         />
         <Note>
@@ -883,6 +900,16 @@ defaultValue={['Fatal', 'Major', 'Minor']}
         </Note>
 
         {#if sel_years.length > 0}
+        <DataTable data={sel_years_summary} rows=all rowShading=true wrapTitles=true
+            title="Injury Score by Year, {sel_years[0].window_label}">
+            <Column id=year    title="Year"/>
+            <Column id=fatal   title="Fatalities"/>
+            <Column id=major   title="Major Injuries"/>
+            <Column id=minor   title="Minor Injuries"/>
+            <Column id=crashes title="Crashes"/>
+            <Column id=score   title="Injury Score" contentType=bar/>
+        </DataTable>
+
         <DataTable data={sel_years} rows=all search=true rowShading=true wrapTitles=true
             groupBy=year_group groupType=accordion subtotals=true groupsOpen=false
             title="Fatalities and Injuries by Year, {sel_years[0].window_label}">

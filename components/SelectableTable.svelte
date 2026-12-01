@@ -225,7 +225,7 @@
           >
             {#each cols as c}
               <td
-                class="py-1 pr-3 align-top {c.fmt === 'delta' && !c.deltaColors ? deltaClass(row[c.id], c.downIsGood) : ''}"
+                class="py-1 pr-3 align-top {c.fmt === 'delta' && !c.deltaColors && !c.colorscale ? deltaClass(row[c.id], c.downIsGood) : ''}"
                 style={(isNumericFmt(c.fmt) || c.align === 'right' ? 'text-align:right;' : '')
                   + (c.colorscale ? colorStyle(row[c.id], ranges[c.id]) : '')
                   + (c.fmt === 'delta' && c.deltaColors && !$selected.includes(row[valueCol])
