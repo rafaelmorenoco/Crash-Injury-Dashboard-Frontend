@@ -253,6 +253,12 @@ FROM (SELECT *, COUNT(*) OVER () AS n FROM ${loc_filtered})
 WHERE n = 1
 ```
 
+```sql sel_groups_open
+-- Year groups start open when the date range sits inside one calendar year
+-- (Year to Today, Last Year, Last 30 Days in mid-year), closed when it spans years.
+SELECT YEAR('${inputs.date_range.start}'::DATE) = YEAR('${inputs.date_range.end}'::DATE) AS open
+```
+
 ```sql sel_by_mode
 -- Fatalities and injuries at the selected location, by road user.
 SELECT
@@ -268,13 +274,16 @@ ORDER BY score DESC, road_user
 ```
 
 ```sql sel_crashes
--- One row per fatality or injury at the selected location, newest first.
+-- One row per fatality or injury at the selected location, newest first,
+-- grouped by year in the table ("2025 (12)": year and its count).
 SELECT
     REPORTDATE,
+    YEAR(REPORTDATE)::VARCHAR || ' (' || COUNT(*) OVER (PARTITION BY YEAR(REPORTDATE)) || ')' AS year_group,
     MODE          AS road_user,
     SEVERITY      AS severity,
     CASE WHEN AGE >= 120 THEN NULL ELSE AGE END AS age,
     TYPE_OF_CRASH AS crash_type,
+    pts           AS score,
     CCN,
     LATITUDE, LONGITUDE
 FROM ${inj}
@@ -484,7 +493,7 @@ defaultValue={['Fatal', 'Major', 'Minor']}
             <Areas data={selected_loc} geoJsonUrl='https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Frontend/main/static/Roadway_Block_Segments.geojson' geoId=SEGMENT_ID areaCol=SEGMENT_ID color=#1C00ff00 borderColor='#334155' borderWidth=5 ignoreZoom=false
                 tooltip={[{id: 'location_name', showColumnName: false}]} />
             {/if}
-            <Points data={selected_loc} lat=LATITUDE long=LONGITUDE color={selected_loc[0].worst_color} opacity=0.95 size=14 ignoreZoom=true legend=false
+            <Points data={selected_loc} lat=LATITUDE long=LONGITUDE color={selected_loc[0].worst_color} opacity=0.95 ignoreZoom=true legend=false
                 tooltipClass="vz-wrap-tooltip"
                 tooltip={[
                     {id: 'location_name', valueClass: 'text-l font-semibold', showColumnName: false},
@@ -509,12 +518,16 @@ defaultValue={['Fatal', 'Major', 'Minor']}
             <Column id=score     title="Injury Score"/>
         </DataTable>
 
-        <DataTable data={sel_crashes} rows=8 search=true rowShading=true wrapTitles=true title="Fatalities and Injuries ({sel_crashes.length})">
+        <DataTable data={sel_crashes} rows=all search=true rowShading=true wrapTitles=true
+            groupBy=year_group groupType=accordion subtotals=true groupsOpen={sel_groups_open[0].open}
+            title="Fatalities and Injuries ({sel_crashes.length})">
+            <!-- The year row shows "2025 (10)" in the first column; the rows show their own dates. -->
             <Column id=REPORTDATE title="Date" fmt='mm/dd/yy hh:mm'/>
-            <Column id=road_user  title="Road User"/>
-            <Column id=severity   title="Severity"/>
-            <Column id=age        title="Age"/>
-            <Column id=crash_type title="Crash Type" wrap=true/>
+            <Column id=road_user  title="Road User" totalAgg=" "/>
+            <Column id=severity   title="Severity" totalAgg=" "/>
+            <Column id=age        title="Age" totalAgg=" "/>
+            <Column id=crash_type title="Crash Type" wrap=true totalAgg=" "/>
+            <Column id=score      title="Injury Score" totalAgg="sum"/>
         </DataTable>
         {/if}
     </Group>
