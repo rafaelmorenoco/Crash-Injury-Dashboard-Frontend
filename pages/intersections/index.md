@@ -41,8 +41,8 @@ sidebar_link: false
 
   Selection wiring (same as pages/impaired-driving):
     map click (either map tab) -> inputs.loc_select.LOCATION_ID -> narrows loc_base and yoy_base
-    table click -> inputs.loc_pick (ranking) or inputs.loc_pick_yoy (comparison)
-    selected_loc: the one location a click or a pick narrows to, from either table
+    table click (either tab's table) -> inputs.loc_pick (one input: only the open tab's table exists)
+    selected_loc: the one location a click or a pick narrows to
 
   Comparison tabs: Injury Score this period vs the same dates one year earlier
   (whole years back for ranges over a year), see the periods query.
@@ -377,8 +377,10 @@ ORDER BY ABS(difference) DESC, location_name
 ```
 
 ```sql sel_id
--- The one location a map click or a pick in either table narrows to (no row
--- otherwise). Picks are WHERE fragments on LOCATION_ID, so they run against the
+-- The one location a map click or a table pick narrows to (no row otherwise).
+-- Both tabs' tables write the same input, loc_pick: only the open tab's table
+-- exists, and an input whose table was never drawn has no value at all, which
+-- broke this query until the Year Over Year tab had been opened once. Picks are WHERE fragments on LOCATION_ID, so they run against the
 -- plain location list, which keeps the detail queries from re-running the
 -- ranking and the comparison.
 WITH ids AS (
@@ -389,14 +391,7 @@ WITH ids AS (
             ELSE TRUE
            END)
 ),
-pick_rank AS (SELECT LOCATION_ID FROM ids WHERE ${inputs.loc_pick}),
-pick_yoy  AS (SELECT LOCATION_ID FROM ids WHERE ${inputs.loc_pick_yoy}),
-chosen AS (
-    SELECT LOCATION_ID FROM pick_rank WHERE (SELECT COUNT(*) FROM pick_rank) = 1
-    UNION
-    SELECT LOCATION_ID FROM pick_yoy  WHERE (SELECT COUNT(*) FROM pick_yoy) = 1
-      AND (SELECT COUNT(*) FROM pick_rank) <> 1
-)
+chosen AS (SELECT LOCATION_ID FROM ids WHERE ${inputs.loc_pick})
 SELECT LOCATION_ID FROM chosen WHERE (SELECT COUNT(*) FROM chosen) = 1
 ```
 
@@ -824,7 +819,7 @@ defaultValue={['Fatal', 'Major', 'Minor']}
         {#if yoy_base.length > 0}
         <SelectableTable
             data={yoy_base}
-            name=loc_pick_yoy
+            name=loc_pick
             valueCol=LOCATION_ID
             itemLabel=locations
             rows=12
