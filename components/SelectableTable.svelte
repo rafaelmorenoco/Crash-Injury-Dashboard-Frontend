@@ -19,7 +19,7 @@
   export let name;
   export let valueCol;
   export let multiple = false;
-  export let columns = undefined;         // [{id,title?,fmt?,align?,downIsGood?,colorscale?,sub?}]
+  export let columns = undefined;         // [{id,title?,fmt?,align?,downIsGood?,deltaColors?,colorscale?,sub?}]
                                           // sub: id of a column shown as a small second line
                                           //      under this cell (e.g. a ward under a hexagon)
   export let initialSort = undefined;     // {col,dir}
@@ -100,6 +100,15 @@
     if (n === 0) return 'delta-zero';   // explicit black, not inherited muted
     const good = downIsGood ? n < 0 : n > 0;
     return good ? 'delta-good' : 'delta-bad';
+  }
+  // Optional per-column delta colors, e.g. deltaColors: { good: '#2166ac', bad: '#b2182b' }
+  // (color-blind-safe blue/red). Zero stays the default text color; a selected row
+  // keeps its white text.
+  function deltaStyle(val, downIsGood, colors) {
+    const n = Number(val);
+    if (!n) return '';
+    const good = downIsGood ? n < 0 : n > 0;
+    return `color:${good ? colors.good : colors.bad};`;
   }
   function resolveColumns(r) {
     if (columns && columns.length) return columns;
@@ -216,9 +225,11 @@
           >
             {#each cols as c}
               <td
-                class="py-1 pr-3 align-top {c.fmt === 'delta' ? deltaClass(row[c.id], c.downIsGood) : ''}"
+                class="py-1 pr-3 align-top {c.fmt === 'delta' && !c.deltaColors ? deltaClass(row[c.id], c.downIsGood) : ''}"
                 style={(isNumericFmt(c.fmt) || c.align === 'right' ? 'text-align:right;' : '')
-                  + (c.colorscale ? colorStyle(row[c.id], ranges[c.id]) : '')}
+                  + (c.colorscale ? colorStyle(row[c.id], ranges[c.id]) : '')
+                  + (c.fmt === 'delta' && c.deltaColors && !$selected.includes(row[valueCol])
+                      ? deltaStyle(row[c.id], c.downIsGood, c.deltaColors) : '')}
               >
                 {fmtCell(row[c.id], c.fmt)}
                 {#if c.sub && row[c.sub] != null && row[c.sub] !== ''}
