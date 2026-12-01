@@ -9,9 +9,8 @@ sidebar_link: false
 ---
 
 <!--
-  Ranks intersections and blocks by people injured, in HIN points: 10 per person
-  killed, 5 per serious injury, 1 per minor injury (DDOT High Injury Network
-  methodology). Same locations as pages/impaired-driving: the backend assigns each
+  Ranks intersections and blocks by Injury Score: 10 per fatality, 5 per major
+  injury, 1 per minor injury (DDOT High Injury Network methodology). Same locations as pages/impaired-driving: the backend assigns each
   crash a LOCATION_ID (intersection within 100 ft, else block within 200 ft).
 
   Data prerequisites:
@@ -23,8 +22,11 @@ sidebar_link: false
   people were hurt (all years, all road users; ties: most crashes, then SMD code).
   ANC and ward come from that SMD, so the three filters always nest.
 
-  Rank: by points, then people, then crashes, over the road user, age, severity
-  and date filters. Ward, ANC, SMD and Locations narrow the list without
+  Location errors: crashes on MPD's pre-October-2026 default points (MAGNET_STATUS
+  set by the backend) are left out unless the Location Errors filter includes them.
+
+  Rank: by Injury Score, then fatalities, major injuries and crashes, over the road
+  user, age, severity, date and location error filters. Ward, ANC, SMD and Locations narrow the list without
   re-ranking it.
 
   Selection wiring (same as pages/impaired-driving):
@@ -131,6 +133,7 @@ WHERE LOCATION_ID IS NOT NULL
   AND MODE IN ${inputs.multi_mode_dd.value}
   AND SEVERITY IN ${inputs.multi_severity.value}
   AND AGE BETWEEN ${inputs.min_age.value} AND ${inputs.max_age.value}
+  AND ('${inputs.magnets.value}' = 'include' OR MAGNET_STATUS IS NULL)
   AND REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE)
                      AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
 ```
@@ -174,15 +177,16 @@ agg AS (
     SELECT
         LOCATION_ID,
         SUM(pts)            AS inj_pts,
-        SUM("COUNT")        AS people,
-        SUM(CASE WHEN SEVERITY IN ('Fatal', 'Major') THEN "COUNT" ELSE 0 END) AS ksi,
+        SUM(CASE WHEN SEVERITY = 'Fatal' THEN "COUNT" ELSE 0 END) AS fatal,
+        SUM(CASE WHEN SEVERITY = 'Major' THEN "COUNT" ELSE 0 END) AS major,
+        SUM(CASE WHEN SEVERITY = 'Minor' THEN "COUNT" ELSE 0 END) AS minor,
         COUNT(DISTINCT CCN) AS crashes
     FROM ${inj}
     GROUP BY LOCATION_ID
 ),
 ranked AS (
-    SELECT a.*, g.inj_pts, g.people, g.ksi, g.crashes,
-        RANK() OVER (ORDER BY g.inj_pts DESC, g.people DESC, g.crashes DESC) AS city_rank
+    SELECT a.*, g.inj_pts, g.fatal, g.major, g.minor, g.crashes,
+        RANK() OVER (ORDER BY g.inj_pts DESC, g.fatal DESC, g.major DESC, g.crashes DESC) AS city_rank
     FROM loc_attr a
     JOIN agg g USING (LOCATION_ID)
 )
@@ -193,9 +197,10 @@ SELECT
     r.location_flag,
     ar.ward, ar.anc, ar.smd,
     COALESCE('Ward ' || ar.ward || ' · SMD ' || ar.smd, r.location_type)
-        || COALESCE(' · ' || r.location_flag, '') AS loc_sub,
+        || CASE WHEN '${inputs.magnets.value}' = 'include'
+                THEN COALESCE(' · ' || r.location_flag, '') ELSE '' END AS loc_sub,
     r.city_rank,
-    r.inj_pts, r.people, r.ksi, r.crashes,
+    r.inj_pts, r.fatal, r.major, r.minor, r.crashes,
     s.LATITUDE, s.LONGITUDE
 FROM ranked r
 JOIN dui.locations s USING (LOCATION_ID)
@@ -213,7 +218,9 @@ QUALIFY ROW_NUMBER() OVER (ORDER BY r.city_rank, r.location_name, r.LOCATION_ID)
 
 ```sql loc_map
 -- Lowest first, so the highest-ranked points are drawn on top.
-SELECT * FROM ${loc_rank}
+-- "Injury Score" is a copy of inj_pts: the map legend takes its title from the
+-- value column's name.
+SELECT *, inj_pts AS "Injury Score" FROM ${loc_rank}
 ORDER BY city_rank DESC
 ```
 
@@ -238,31 +245,34 @@ WHERE ${inputs.loc_pick}
 -- Exactly one row iff the scope has narrowed to a single location.
 SELECT *,
     CASE WHEN location_type = 'Intersection' THEN LOCATION_ID END AS INTERSECTIONKEY,
-    CASE WHEN location_type = 'Block'        THEN LOCATION_ID END AS SEGMENT_ID
+    CASE WHEN location_type = 'Block'        THEN LOCATION_ID END AS SEGMENT_ID,
+    -- color of the detail map's dot: the most severe injury here
+    CASE WHEN fatal > 0 THEN '#ff5a53' WHEN major > 0 THEN '#ff9412' ELSE '#ffdf00' END AS worst_color,
+    '${inputs.magnets.value}' = 'include' AS errors_included
 FROM (SELECT *, COUNT(*) OVER () AS n FROM ${loc_filtered})
 WHERE n = 1
 ```
 
 ```sql sel_by_mode
--- People hurt at the selected location, by road user.
+-- Fatalities and injuries at the selected location, by road user.
 SELECT
     MODE AS road_user,
     SUM(CASE WHEN SEVERITY = 'Fatal' THEN "COUNT" ELSE 0 END) AS killed,
     SUM(CASE WHEN SEVERITY = 'Major' THEN "COUNT" ELSE 0 END) AS major,
     SUM(CASE WHEN SEVERITY = 'Minor' THEN "COUNT" ELSE 0 END) AS minor,
-    SUM(pts) AS points
+    SUM(pts) AS score
 FROM ${inj}
 WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${selected_loc})
 GROUP BY MODE
-ORDER BY points DESC, road_user
+ORDER BY score DESC, road_user
 ```
 
 ```sql sel_crashes
--- One row per injured person at the selected location, newest first.
+-- One row per fatality or injury at the selected location, newest first.
 SELECT
     REPORTDATE,
     MODE          AS road_user,
-    CASE SEVERITY WHEN 'Major' THEN 'Serious' ELSE SEVERITY END AS severity,
+    SEVERITY      AS severity,
     CASE WHEN AGE >= 120 THEN NULL ELSE AGE END AS age,
     TYPE_OF_CRASH AS crash_type,
     CCN,
@@ -272,19 +282,7 @@ WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${selected_loc})
 ORDER BY REPORTDATE DESC
 ```
 
-```sql sel_crash_points
--- One point per crash for the detail map.
-SELECT CCN,
-    strftime(MIN(REPORTDATE), '%m/%d/%Y %H:%M') AS crash_time,
-    string_agg(DISTINCT MODE, ', ') AS road_users,
-    SUM("COUNT") AS people,
-    ANY_VALUE(LATITUDE) AS LATITUDE, ANY_VALUE(LONGITUDE) AS LONGITUDE
-FROM ${inj}
-WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${selected_loc})
-GROUP BY CCN
-```
-
-Ranks intersections and blocks in DC by the people hurt in crashes there, scored with DDOT's High Injury Network points. Use the **Road User** filter to focus on one group, for example bicyclists, scooterists and motorcyclists.
+Ranks intersections and blocks in DC by the road users injured in crashes there. It uses DDOT's High Injury Network severity score ([see more](https://opendata.dc.gov/datasets/DCGIS::high-injury-network-1)). Use the **Road User** filter to focus on one group, for example pedestrians.
 
 <Alert status="info">
 Select a location on the map or a row in the table to see it up close. Select it again to clear. Use the map or the table, not both: clear one selection before starting a new one in the other.
@@ -327,18 +325,7 @@ name="multi_severity"
 value="SEVERITY"
 title="Severity"
 multiple={true}
-defaultValue={
-    (() => {
-    const today = new Date();
-    const day = today.getDate();
-    const notInFirstWeek = (day > 9);
-    const noMajorFatal = (has_fatal[0].f_count === 0 || has_major[0].m_count === 0);
-    const shouldIncludeMinor = notInFirstWeek && noMajorFatal;
-    return shouldIncludeMinor
-      ? ['Fatal', 'Major', 'Minor']
-      : ['Fatal', 'Major'];
-    })()
-}
+defaultValue={['Fatal', 'Major', 'Minor']}
 />
 
 <Dropdown
@@ -381,6 +368,12 @@ defaultValue={
     <DropdownOption value="%" valueLabel="All SMDs"/>
 </Dropdown>
 
+<Dropdown name="magnets" title="Location Errors" defaultValue="exclude"
+    description="Before October 2026, MPD's geocoding placed crashes it could not locate on a few default points. Excluded by default, so they do not inflate the locations they sit on.">
+    <DropdownOption value="exclude" valueLabel="Exclude"/>
+    <DropdownOption value="include" valueLabel="Include"/>
+</Dropdown>
+
 <Dropdown name="top_n" title="Locations" defaultValue="500">
     <DropdownOption value="100" valueLabel="Top 100"/>
     <DropdownOption value="500" valueLabel="Top 500"/>
@@ -404,15 +397,17 @@ defaultValue={
         >
             <Areas data={unique_hin} geoJsonUrl='https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Frontend/main/static/High_Injury_Network.geojson' geoId=GIS_ID areaCol=GIS_ID borderColor=#9d00ff color=#1C00ff00 ignoreZoom=true
                 tooltip={[{id: 'ROUTENAME'}]} />
-            <Points data={loc_map} name=loc_select lat=LATITUDE long=LONGITUDE value=inj_pts min=0 opacity=0.8 ignoreZoom=false
+            <Points data={loc_map} name=loc_select lat=LATITUDE long=LONGITUDE value="Injury Score" min=0 opacity=0.8 ignoreZoom=false
+                tooltipClass="vz-wrap-tooltip"
                 tooltip={[
                     {id: 'location_name', valueClass: 'text-l font-semibold', showColumnName: false},
                     {id: 'loc_sub', showColumnName: false},
                     {id: 'city_rank', title: 'Rank'},
-                    {id: 'inj_pts', title: 'Injury Score (points)'},
-                    {id: 'people', title: 'People Injured (count)'},
-                    {id: 'ksi', title: 'Killed or Seriously Injured (count)'},
-                    {id: 'crashes', title: 'Crashes (count)'}
+                    {id: 'inj_pts', title: 'Injury Score'},
+                    {id: 'fatal', title: 'Fatalities'},
+                    {id: 'major', title: 'Major Injuries'},
+                    {id: 'minor', title: 'Minor Injuries'},
+                    {id: 'crashes', title: 'Crashes'}
                 ]} />
         </BaseMap>
         <Note>Each dot is an intersection or a block. The purple lines represent DC's High Injury Network.</Note>
@@ -438,23 +433,23 @@ defaultValue={
             collapseOnSelect=true
             wrapTitles=true
             columns={[
-                // Headers use non-breaking spaces so units never wrap alone.
                 { id: 'city_rank',     title: 'Rank', fmt: 'num' },
                 { id: 'location_name', title: 'Location', sub: 'loc_sub' },
-                { id: 'inj_pts',       title: 'Injury Score (points)', fmt: 'num', colorscale: true, colorMin: 0 },
-                { id: 'people',        title: 'People Injured (count)', fmt: 'num' },
-                { id: 'ksi',           title: 'Killed or Seriously Injured (count)', fmt: 'num' },
-                { id: 'crashes',       title: 'Crashes (count)', fmt: 'num' }
+                { id: 'inj_pts',       title: 'Injury Score', fmt: 'num', colorscale: true, colorMin: 0 },
+                { id: 'fatal',         title: 'Fatalities', fmt: 'num' },
+                { id: 'major',         title: 'Major Injuries', fmt: 'num' },
+                { id: 'minor',         title: 'Minor Injuries', fmt: 'num' },
+                { id: 'crashes',       title: 'Crashes', fmt: 'num' }
             ]}
             initialSort={{ col: 'city_rank', dir: 'asc' }}
         />
         <Note>
-            Points are not crash counts: 10 per person killed, 5 per serious injury, 1 per minor injury. Ties rank by people injured, then crashes.<br/>
-            Rank is citywide for the selected road users, ages, severities and dates; the Ward, ANC, SMD and Locations filters narrow the list without re-ranking it.
+            Injury Score: 10 per fatality, 5 per major injury, 1 per minor injury. Ties rank by fatalities, then major injuries, then crashes.<br/>
+            Rank is citywide for the selected dates, road users, ages and severities; the Ward, ANC, SMD and Locations filters narrow the list without re-ranking it.
         </Note>
         {:else}
         <Note>
-            No locations have injuries for the selected filters. Try a longer date range, more road users or severities, or another ward, ANC or SMD.
+            No locations have fatalities or injuries for the selected filters. Try a longer date range, more road users or severities, or another ward, ANC or SMD.
         </Note>
         {/if}
 
@@ -462,13 +457,17 @@ defaultValue={
         <div style="font-size: 14px; margin-top: 12px;">
             <b>{selected_loc[0].location_name}</b>
             <span style="display:block; font-size: 12px; color: #6c757d;">
-                {selected_loc[0].location_type}{selected_loc[0].ward ? ` · Ward ${selected_loc[0].ward} · ANC ${selected_loc[0].anc} · SMD ${selected_loc[0].smd}` : ''} · rank {selected_loc[0].city_rank} · {selected_loc[0].inj_pts} points
+                {selected_loc[0].location_type}{selected_loc[0].ward ? ` · Ward ${selected_loc[0].ward} · ANC ${selected_loc[0].anc} · SMD ${selected_loc[0].smd}` : ''} · rank {selected_loc[0].city_rank} · Injury Score {selected_loc[0].inj_pts}
             </span>
         </div>
-        {#if selected_loc[0].location_flag}
+        {#if selected_loc[0].location_flag && selected_loc[0].errors_included}
         <Alert status="warning">
-            <b>{selected_loc[0].location_flag}.</b> Many crashes counted here sit on a single point that MPD's geocoding used as a default location before its October 2026 fix. Those crashes may have happened elsewhere, so this location's count may be too high.
+            <b>{selected_loc[0].location_flag}.</b> Many crashes counted here sit on a single point that MPD's geocoding used as a default location before its October 2026 fix. Those crashes may have happened elsewhere, so this location's counts may be too high. Set Location Errors to Exclude to leave them out.
         </Alert>
+        {:else if selected_loc[0].location_flag}
+        <Note>
+            Crashes MPD's geocoding placed on a default point here are left out (Location Errors: Exclude).
+        </Note>
         {/if}
         <BaseMap
             height=320
@@ -479,34 +478,38 @@ defaultValue={
             <Areas data={unique_hin} geoJsonUrl='https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Frontend/main/static/High_Injury_Network.geojson' geoId=GIS_ID areaCol=GIS_ID borderColor=#9d00ff color=#1C00ff00 ignoreZoom=true
                 tooltip={[{id: 'ROUTENAME', showColumnName: false}]} />
             {#if selected_loc[0].location_type === 'Intersection'}
-            <Areas data={selected_loc} geoJsonUrl='https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Frontend/main/static/Intersection_Points_buffers.geojson' geoId=INTERSECTIONKEY areaCol=INTERSECTIONKEY color=#1C00ff00 borderColor='#dc2626' borderWidth=3 ignoreZoom=false
+            <Areas data={selected_loc} geoJsonUrl='https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Frontend/main/static/Intersection_Points_buffers.geojson' geoId=INTERSECTIONKEY areaCol=INTERSECTIONKEY color=#1C00ff00 borderColor='#334155' borderWidth=3 ignoreZoom=false
                 tooltip={[{id: 'location_name', showColumnName: false}]} />
             {:else}
-            <Areas data={selected_loc} geoJsonUrl='https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Frontend/main/static/Roadway_Block_Segments.geojson' geoId=SEGMENT_ID areaCol=SEGMENT_ID color=#1C00ff00 borderColor='#dc2626' borderWidth=5 ignoreZoom=false
+            <Areas data={selected_loc} geoJsonUrl='https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Frontend/main/static/Roadway_Block_Segments.geojson' geoId=SEGMENT_ID areaCol=SEGMENT_ID color=#1C00ff00 borderColor='#334155' borderWidth=5 ignoreZoom=false
                 tooltip={[{id: 'location_name', showColumnName: false}]} />
             {/if}
-            {#if sel_crash_points.length > 0}
-            <Points data={sel_crash_points} lat=LATITUDE long=LONGITUDE color='#f59e0b' opacity=0.9 ignoreZoom=true legend=false
+            <Points data={selected_loc} lat=LATITUDE long=LONGITUDE color={selected_loc[0].worst_color} opacity=0.95 size=14 ignoreZoom=true legend=false
+                tooltipClass="vz-wrap-tooltip"
                 tooltip={[
-                    {id: 'crash_time', valueClass: 'text-l font-semibold', showColumnName: false},
-                    {id: 'road_users', title: 'Injured'},
-                    {id: 'people', title: 'People'}
+                    {id: 'location_name', valueClass: 'text-l font-semibold', showColumnName: false},
+                    {id: 'loc_sub', showColumnName: false},
+                    {id: 'city_rank', title: 'Rank'},
+                    {id: 'inj_pts', title: 'Injury Score'},
+                    {id: 'fatal', title: 'Fatalities'},
+                    {id: 'major', title: 'Major Injuries'},
+                    {id: 'minor', title: 'Minor Injuries'},
+                    {id: 'crashes', title: 'Crashes'}
                 ]} />
-            {/if}
         </BaseMap>
         <Note>
-            Red outline: {selected_loc[0].location_type === 'Intersection' ? 'the 100 ft radius around the intersection' : 'the block'}. Orange dots: crashes in the selected filters.
+            Gray outline: {selected_loc[0].location_type === 'Intersection' ? 'the 100 ft radius around the intersection' : 'the block'}. Crashes at one location often share the same few points and would hide each other, so the dot sums all of them at the location's center. Its color shows the most severe: <span style="color:#ff5a53">●</span> fatality, <span style="color:#ff9412">●</span> major injury, <span style="color:#d4b800">●</span> minor injury only.
         </Note>
 
-        <DataTable data={sel_by_mode} rows=all rowShading=true wrapTitles=true totalRow=true title="People Hurt Here, by Road User">
+        <DataTable data={sel_by_mode} rows=all rowShading=true wrapTitles=true totalRow=true title="Fatalities and Injuries by Road User">
             <Column id=road_user title="Road User" totalAgg="Total"/>
-            <Column id=killed    title="Killed"/>
-            <Column id=major     title="Seriously injured"/>
-            <Column id=minor     title="Minor injury"/>
-            <Column id=points    title="Points"/>
+            <Column id=killed    title="Fatalities"/>
+            <Column id=major     title="Major Injuries"/>
+            <Column id=minor     title="Minor Injuries"/>
+            <Column id=score     title="Injury Score"/>
         </DataTable>
 
-        <DataTable data={sel_crashes} rows=8 search=true rowShading=true wrapTitles=true title="People Injured ({sel_crashes.length})">
+        <DataTable data={sel_crashes} rows=8 search=true rowShading=true wrapTitles=true title="Fatalities and Injuries ({sel_crashes.length})">
             <Column id=REPORTDATE title="Date" fmt='mm/dd/yy hh:mm'/>
             <Column id=road_user  title="Road User"/>
             <Column id=severity   title="Severity"/>
@@ -522,19 +525,28 @@ defaultValue={
 
 Each location is an **intersection** or a **block**, named the way MPD reports crashes. A crash within 100 feet of an intersection counts at that intersection; otherwise it counts on the nearest block within 200 feet. Blocks longer than 1,000 feet are split into parts of about 500 feet, each named after its nearest intersection.
 
-Locations rank by **Injury Score**: people hurt in crashes there, in points by severity, following the DDOT High Injury Network methodology: **10 per person killed, 5 per serious injury, 1 per minor injury**. Ties rank by people injured, then by crashes. The score counts the people who match the **Road User**, **Age**, **Severity** and date filters, so selecting only Bicyclist, Scooterist and Motorcyclist ranks locations by injuries to those road users alone.
+Locations rank by **Injury Score**, which weighs each road user injured by severity, following the DDOT High Injury Network methodology: **10 per fatality, 5 per major injury, 1 per minor injury**. Ties rank by fatalities, then major injuries, then crashes. The score counts only the fatalities and injuries that match the **Road User**, **Age**, **Severity** and date filters, so selecting only Pedestrian ranks locations by pedestrian fatalities and injuries alone.
 
-Each location is listed under one **SMD**, the one where most of its injured people were hurt across all years, and under that SMD's **ANC** and **ward**. The Ward, ANC, SMD and Locations filters narrow the list without changing the rank, so a rank always means the same thing: the location's place citywide.
+Each location is listed under one **SMD**, the one with most of its fatalities and injuries across all years, and under that SMD's **ANC** and **ward**. The Ward, ANC, SMD and Locations filters narrow the list without changing the rank, so a rank always means the same thing: the location's place citywide.
 
-**Reading the ranking.** One death is worth 10 points, so a single fatal crash can put a location near the top. Read the counts next to the score: several people injured across several crashes shows a pattern; a single crash may be one event. Use the **Severity** filter to rank without deaths, or on deaths and serious injuries alone.
+**Reading the ranking.** One fatality adds 10 to the score, so a single fatal crash can put a location near the top. Read the counts next to the score: injuries across several crashes show a pattern; a single crash may be one event. Use the **Severity** filter to rank without fatalities, or on fatalities and major injuries alone.
 
-**Location errors.** Before October 2026, MPD's geocoding placed some crashes it could not locate on a few default points, such as Eastern Ave NE & Southern Ave NE, Constitution Ave NE, and points along I-395, I-295 and I-695. Locations where those points hold a quarter or more of the injured people are labeled **Known location error** or **Possible location error**. They stay on the list, but their counts may be too high.
+**Location errors.** Before October 2026, MPD's geocoding placed some crashes it could not locate on a few default points, such as Eastern Ave NE & Southern Ave NE, Constitution Ave NE, and points along I-395, I-295 and I-695. The **Location Errors** filter leaves those crashes out by default, so they do not inflate the locations they sit on; the rest of each location's crashes still count. Set it to **Include** to count them; locations where those points hold a quarter or more of the fatalities and injuries are then labeled **Known location error** or **Possible location error**.
 
-About 3% of injured people are in crashes more than 200 feet from any intersection or block (ramps, parking lots, off-network spots); they are not assigned to a location and do not appear here.
+About 3% of fatalities and injuries are in crashes more than 200 feet from any intersection or block (ramps, parking lots, off-network spots); they are not assigned to a location and do not appear here.
 
 </Details>
 
 <style>
+  /* Map tooltips: Leaflet keeps tooltips on one line, so long location names ran
+     off the screen. Let them wrap within a fixed width. */
+  :global(.leaflet-tooltip.vz-wrap-tooltip) {
+    white-space: normal;
+    width: max-content;
+    max-width: 280px;
+  }
+  :global(.leaflet-tooltip.vz-wrap-tooltip span) { overflow-wrap: anywhere; }
+
   /* On mobile, put the ranking table above the map (same as the impaired driving page). */
   @media (max-width: 639px) {
     .invert-on-mobile > :global(.grid) > :global(div:nth-child(1)) { order: 2; }
