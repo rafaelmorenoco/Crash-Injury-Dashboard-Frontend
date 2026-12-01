@@ -8,6 +8,16 @@ queries:
 sidebar_link: false
 ---
 
+<script>
+  // "see more" in the intro: open "How to use this page" and scroll to it.
+  // The {#key} block re-creates the Details component open on every click.
+  let howToKey = 0;
+  function openHowTo() {
+    howToKey += 1;
+    setTimeout(() => document.getElementById('how-to-use')?.scrollIntoView({ behavior: 'smooth' }), 50);
+  }
+</script>
+
 <!--
   Ranks intersections and blocks by Injury Score: 10 per fatality, 5 per major
   injury, 1 per minor injury (DDOT High Injury Network methodology). Same locations as pages/impaired-driving: the backend assigns each
@@ -30,8 +40,12 @@ sidebar_link: false
   re-ranking it.
 
   Selection wiring (same as pages/impaired-driving):
-    map click   -> inputs.loc_select.LOCATION_ID -> narrows loc_base (the table's data)
-    table click -> inputs.loc_pick (WHERE fragment) -> loc_filtered -> selected_loc
+    map click (either map tab) -> inputs.loc_select.LOCATION_ID -> narrows loc_base and yoy_base
+    table click -> inputs.loc_pick (ranking) or inputs.loc_pick_yoy (comparison)
+    selected_loc: the one location a click or a pick narrows to, from either table
+
+  Comparison tabs: Injury Score this period vs the same dates one year earlier
+  (whole years back for ranges over a year), see the periods query.
 -->
 
 ```sql unique_mode
@@ -138,9 +152,83 @@ WHERE LOCATION_ID IS NOT NULL
                      AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
 ```
 
-```sql loc_rank
+```sql periods
+-- Comparison period: the same dates one year earlier. Ranges longer than a year
+-- step back by whole years (2 to 5) so the two periods never overlap.
+-- Labels as on the old intersections page: "2026 YTD" / "2025 YTD", short '26 / '25.
+WITH cur AS (
+    SELECT
+      '${inputs.date_range.start}'::DATE AS start_date,
+      LEAST('${inputs.date_range.end}'::DATE,
+            (SELECT MAX(LAST_RECORD) FROM crashes.crashes)::DATE) + INTERVAL '1 day' AS end_date
+),
+off AS (
+    SELECT *,
+      CASE
+        WHEN end_date > start_date + INTERVAL '4 year' THEN INTERVAL '5 year'
+        WHEN end_date > start_date + INTERVAL '3 year' THEN INTERVAL '4 year'
+        WHEN end_date > start_date + INTERVAL '2 year' THEN INTERVAL '3 year'
+        WHEN end_date > start_date + INTERVAL '1 year' THEN INTERVAL '2 year'
+        ELSE INTERVAL '1 year'
+      END AS step
+    FROM cur
+),
+p AS (
+    SELECT start_date, end_date,
+        (start_date - step)::DATE AS prior_start,
+        (end_date   - step)::DATE AS prior_end,
+        start_date = DATE_TRUNC('year', CURRENT_DATE)
+          AND '${inputs.date_range.end}'::DATE = end_date - INTERVAL '1 day' AS is_ytd
+    FROM off
+),
+labels AS (
+    SELECT *,
+      CASE
+        WHEN start_date = DATE_TRUNC('year', start_date)
+         AND end_date = DATE_TRUNC('year', start_date) + INTERVAL '1 year'
+          THEN EXTRACT(YEAR FROM start_date)::VARCHAR
+        WHEN is_ytd THEN EXTRACT(YEAR FROM (end_date - INTERVAL '1 day'))::VARCHAR || ' YTD'
+        ELSE strftime(start_date, '%m/%d/%y') || '-' || strftime(end_date - INTERVAL '1 day', '%m/%d/%y')
+      END AS current_label,
+      CASE
+        WHEN prior_start = DATE_TRUNC('year', prior_start)
+         AND prior_end = DATE_TRUNC('year', prior_start) + INTERVAL '1 year'
+          THEN EXTRACT(YEAR FROM prior_start)::VARCHAR
+        WHEN is_ytd THEN EXTRACT(YEAR FROM (prior_end - INTERVAL '1 day'))::VARCHAR || ' YTD'
+        ELSE strftime(prior_start, '%m/%d/%y') || '-' || strftime(prior_end - INTERVAL '1 day', '%m/%d/%y')
+      END AS prior_label
+    FROM p
+)
+SELECT *,
+    -- short forms for the tab: '26 vs '25 YTD (date-range labels stay as they are)
+    CASE WHEN regexp_matches(current_label, '^[0-9]{4}')
+         THEN '''' || regexp_replace(substr(current_label, 3), ' YTD$', '')
+         ELSE current_label END AS current_short,
+    CASE WHEN regexp_matches(prior_label, '^[0-9]{4}')
+         THEN '''' || substr(prior_label, 3)
+         ELSE prior_label END AS prior_short
+FROM labels
+```
+
+```sql inj_prior
+-- Same as inj, over the comparison period.
+SELECT LOCATION_ID, CCN, SEVERITY, "COUNT",
+    CASE SEVERITY WHEN 'Fatal' THEN 10 WHEN 'Major' THEN 5 WHEN 'Minor' THEN 1 ELSE 0 END
+        * "COUNT" AS pts
+FROM crashes.crashes
+WHERE LOCATION_ID IS NOT NULL
+  AND MODE IN ${inputs.multi_mode_dd.value}
+  AND SEVERITY IN ${inputs.multi_severity.value}
+  AND AGE BETWEEN ${inputs.min_age.value} AND ${inputs.max_age.value}
+  AND ('${inputs.magnets.value}' = 'include' OR MAGNET_STATUS IS NULL)
+  AND REPORTDATE >= (SELECT prior_start FROM ${periods})
+  AND REPORTDATE <  (SELECT prior_end   FROM ${periods})
+```
+
+```sql loc_info
+-- Every location: name, type, flag, area and map point (fixed, full history).
+-- The ranking, the comparison and the detail panel all draw on this.
 WITH loc_raw AS (
-    -- Name, type and flag: fixed per location (full history)
     SELECT
         LOCATION_ID,
         -- Street types abbreviated, whole words only (same list as pages/impaired-driving)
@@ -172,8 +260,28 @@ loc_attr AS (
              THEN REGEXP_REPLACE(full_name, ' BLOCK OF ?', ' BLOCK OF ')
              ELSE short_name END AS location_name
     FROM loc_short
-),
-agg AS (
+)
+SELECT
+    a.LOCATION_ID, a.location_name, a.location_type, a.location_flag,
+    ar.ward, ar.anc, ar.smd,
+    COALESCE('Ward ' || ar.ward || ' · SMD ' || ar.smd, a.location_type)
+        || CASE WHEN '${inputs.magnets.value}' = 'include'
+                THEN COALESCE(' · ' || a.location_flag, '') ELSE '' END AS loc_sub,
+    -- area filters; an ANC or SMD left over from another ward is ignored
+    COALESCE(ar.ward, '') LIKE '${inputs.ward.value}'
+      AND (COALESCE(ar.anc, '') LIKE '${inputs.anc.value}'
+           OR '${inputs.anc.value}' NOT IN (SELECT anc FROM ${ancs}))
+      AND (COALESCE(ar.smd, '') LIKE '${inputs.smd.value}'
+           OR '${inputs.smd.value}' NOT IN (SELECT smd FROM ${smds})) AS in_area,
+    s.LATITUDE, s.LONGITUDE
+FROM loc_attr a
+JOIN dui.locations s USING (LOCATION_ID)
+LEFT JOIN ${loc_area} ar USING (LOCATION_ID)
+```
+
+```sql loc_stats
+-- Current-period counts and citywide rank, for every location with an injury.
+WITH agg AS (
     SELECT
         LOCATION_ID,
         SUM(pts)            AS inj_pts,
@@ -183,35 +291,44 @@ agg AS (
         COUNT(DISTINCT CCN) AS crashes
     FROM ${inj}
     GROUP BY LOCATION_ID
-),
-ranked AS (
-    SELECT a.*, g.inj_pts, g.fatal, g.major, g.minor, g.crashes,
-        RANK() OVER (ORDER BY g.inj_pts DESC, g.fatal DESC, g.major DESC, g.crashes DESC) AS city_rank
-    FROM loc_attr a
-    JOIN agg g USING (LOCATION_ID)
+)
+SELECT *,
+    RANK() OVER (ORDER BY inj_pts DESC, fatal DESC, major DESC, crashes DESC) AS city_rank
+FROM agg
+```
+
+```sql loc_rank
+-- The ranking: locations in the area filters, top N by citywide rank.
+SELECT i.* EXCLUDE (in_area), t.* EXCLUDE (LOCATION_ID)
+FROM ${loc_info} i
+JOIN ${loc_stats} t USING (LOCATION_ID)
+WHERE i.in_area
+QUALIFY ROW_NUMBER() OVER (ORDER BY t.city_rank, i.location_name, i.LOCATION_ID)
+        <= CASE WHEN '${inputs.top_n.value}' = 'all' THEN 1000000
+                ELSE CAST('${inputs.top_n.value}' AS INTEGER) END
+```
+
+```sql loc_yoy
+-- The comparison: Injury Score this period vs the comparison period, for every
+-- location with an injury in either one (so drops to zero show too). Top N by
+-- the size of the change.
+WITH cur AS (SELECT LOCATION_ID, SUM(pts) AS cur_pts FROM ${inj} GROUP BY 1),
+pri AS (SELECT LOCATION_ID, SUM(pts) AS pri_pts FROM ${inj_prior} GROUP BY 1),
+both_periods AS (
+    SELECT LOCATION_ID, COALESCE(cur_pts, 0) AS cur_pts, COALESCE(pri_pts, 0) AS pri_pts
+    FROM cur FULL OUTER JOIN pri USING (LOCATION_ID)
 )
 SELECT
-    r.LOCATION_ID,
-    r.location_name,
-    r.location_type,
-    r.location_flag,
-    ar.ward, ar.anc, ar.smd,
-    COALESCE('Ward ' || ar.ward || ' · SMD ' || ar.smd, r.location_type)
-        || CASE WHEN '${inputs.magnets.value}' = 'include'
-                THEN COALESCE(' · ' || r.location_flag, '') ELSE '' END AS loc_sub,
-    r.city_rank,
-    r.inj_pts, r.fatal, r.major, r.minor, r.crashes,
-    s.LATITUDE, s.LONGITUDE
-FROM ranked r
-JOIN dui.locations s USING (LOCATION_ID)
-LEFT JOIN ${loc_area} ar USING (LOCATION_ID)
-WHERE COALESCE(ar.ward, '') LIKE '${inputs.ward.value}'
-  -- an ANC or SMD left over from another ward is ignored rather than emptying the page
-  AND (COALESCE(ar.anc, '') LIKE '${inputs.anc.value}'
-       OR '${inputs.anc.value}' NOT IN (SELECT anc FROM ${ancs}))
-  AND (COALESCE(ar.smd, '') LIKE '${inputs.smd.value}'
-       OR '${inputs.smd.value}' NOT IN (SELECT smd FROM ${smds}))
-QUALIFY ROW_NUMBER() OVER (ORDER BY r.city_rank, r.location_name, r.LOCATION_ID)
+    i.* EXCLUDE (in_area),
+    b.cur_pts, b.pri_pts,
+    b.cur_pts - b.pri_pts AS difference,
+    CASE WHEN b.pri_pts > 0 THEN (b.cur_pts - b.pri_pts) / b.pri_pts END AS pct_change,
+    t.city_rank
+FROM both_periods b
+JOIN ${loc_info} i USING (LOCATION_ID)
+LEFT JOIN ${loc_stats} t USING (LOCATION_ID)
+WHERE i.in_area
+QUALIFY ROW_NUMBER() OVER (ORDER BY ABS(b.cur_pts - b.pri_pts) DESC, b.cur_pts DESC, i.location_name, i.LOCATION_ID)
         <= CASE WHEN '${inputs.top_n.value}' = 'all' THEN 1000000
                 ELSE CAST('${inputs.top_n.value}' AS INTEGER) END
 ```
@@ -224,8 +341,19 @@ SELECT *, inj_pts AS "Injury Score" FROM ${loc_rank}
 ORDER BY city_rank DESC
 ```
 
+```sql yoy_map
+-- Smallest changes first, so the largest increases and decreases are drawn on
+-- top. diff_abs makes the color scale symmetric around zero.
+SELECT *,
+    difference AS "Change in Injury Score",
+    GREATEST(MAX(ABS(difference)) OVER (), 1) AS diff_abs
+FROM ${loc_yoy}
+WHERE difference <> 0
+ORDER BY ABS(difference)
+```
+
 ```sql loc_base
--- The table's data, narrowed to one location by a map click.
+-- The ranking table's data, narrowed to one location by a map click.
 SELECT *
 FROM ${loc_rank}
 WHERE (CASE
@@ -236,21 +364,59 @@ WHERE (CASE
 ORDER BY city_rank, location_name
 ```
 
-```sql loc_filtered
-SELECT * FROM ${loc_base}
-WHERE ${inputs.loc_pick}
+```sql yoy_base
+-- The comparison table's data, narrowed the same way.
+SELECT *
+FROM ${loc_yoy}
+WHERE (CASE
+        WHEN length('${inputs.loc_select.LOCATION_ID}') >= 32
+            THEN LOCATION_ID = '${inputs.loc_select.LOCATION_ID}'
+        ELSE TRUE
+       END)
+ORDER BY ABS(difference) DESC, location_name
+```
+
+```sql sel_id
+-- The one location a map click or a pick in either table narrows to (no row
+-- otherwise). Picks are WHERE fragments on LOCATION_ID, so they run against the
+-- plain location list, which keeps the detail queries from re-running the
+-- ranking and the comparison.
+WITH ids AS (
+    SELECT LOCATION_ID FROM dui.locations
+    WHERE (CASE
+            WHEN length('${inputs.loc_select.LOCATION_ID}') >= 32
+                THEN LOCATION_ID = '${inputs.loc_select.LOCATION_ID}'
+            ELSE TRUE
+           END)
+),
+pick_rank AS (SELECT LOCATION_ID FROM ids WHERE ${inputs.loc_pick}),
+pick_yoy  AS (SELECT LOCATION_ID FROM ids WHERE ${inputs.loc_pick_yoy}),
+chosen AS (
+    SELECT LOCATION_ID FROM pick_rank WHERE (SELECT COUNT(*) FROM pick_rank) = 1
+    UNION
+    SELECT LOCATION_ID FROM pick_yoy  WHERE (SELECT COUNT(*) FROM pick_yoy) = 1
+      AND (SELECT COUNT(*) FROM pick_rank) <> 1
+)
+SELECT LOCATION_ID FROM chosen WHERE (SELECT COUNT(*) FROM chosen) = 1
 ```
 
 ```sql selected_loc
--- Exactly one row iff the scope has narrowed to a single location.
-SELECT *,
-    CASE WHEN location_type = 'Intersection' THEN LOCATION_ID END AS INTERSECTIONKEY,
-    CASE WHEN location_type = 'Block'        THEN LOCATION_ID END AS SEGMENT_ID,
-    -- color of the detail map's dot: the most severe injury here
-    CASE WHEN fatal > 0 THEN '#ff5a53' WHEN major > 0 THEN '#ff9412' ELSE '#ffdf00' END AS worst_color,
+-- The selected location's details. Works for a location with no injuries this
+-- period (picked from the comparison), whose counts are then zero.
+SELECT
+    i.* EXCLUDE (in_area),
+    COALESCE(t.inj_pts, 0) AS inj_pts, COALESCE(t.fatal, 0) AS fatal,
+    COALESCE(t.major, 0) AS major, COALESCE(t.minor, 0) AS minor,
+    COALESCE(t.crashes, 0) AS crashes, t.city_rank,
+    CASE WHEN i.location_type = 'Intersection' THEN i.LOCATION_ID END AS INTERSECTIONKEY,
+    CASE WHEN i.location_type = 'Block'        THEN i.LOCATION_ID END AS SEGMENT_ID,
+    -- color of the detail map's dot: the most severe injury here (gray: none this period)
+    CASE WHEN t.fatal > 0 THEN '#ff5a53' WHEN t.major > 0 THEN '#ff9412'
+         WHEN t.minor > 0 THEN '#ffdf00' ELSE '#9ca3af' END AS worst_color,
     '${inputs.magnets.value}' = 'include' AS errors_included
-FROM (SELECT *, COUNT(*) OVER () AS n FROM ${loc_filtered})
-WHERE n = 1
+FROM ${loc_info} i
+LEFT JOIN ${loc_stats} t USING (LOCATION_ID)
+WHERE i.LOCATION_ID IN (SELECT LOCATION_ID FROM ${sel_id})
 ```
 
 ```sql sel_groups_open
@@ -268,7 +434,7 @@ SELECT
     SUM(CASE WHEN SEVERITY = 'Minor' THEN "COUNT" ELSE 0 END) AS minor,
     SUM(pts) AS score
 FROM ${inj}
-WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${selected_loc})
+WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${sel_id})
 GROUP BY MODE
 ORDER BY score DESC, road_user
 ```
@@ -287,11 +453,11 @@ SELECT
     CCN,
     LATITUDE, LONGITUDE
 FROM ${inj}
-WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${selected_loc})
+WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${sel_id})
 ORDER BY REPORTDATE DESC
 ```
 
-Ranks intersections and blocks in DC by the road users injured in crashes there. It uses DDOT's High Injury Network severity score ([see more](https://opendata.dc.gov/datasets/DCGIS::high-injury-network-1)). Use the **Road User** filter to focus on one group, for example pedestrians.
+Ranks intersections and blocks in DC by the road users injured in crashes there. It uses DDOT's High Injury Network severity score (<a href="#how-to-use" on:click|preventDefault={openHowTo}>see more</a>). Use the **Road User** filter to focus on one group, for example pedestrians.
 
 <Alert status="info">
 Select a location on the map or a row in the table to see it up close. Select it again to clear. Use the map or the table, not both: clear one selection before starting a new one in the other.
@@ -392,8 +558,10 @@ defaultValue={['Fatal', 'Major', 'Minor']}
 <div class="invert-on-mobile">
 <Grid cols=2>
     <Group>
+        <Tabs id="map_tabs">
+        <Tab label="{periods[0].current_label}">
         <div style="font-size: 14px;">
-            <b>{`${top_label[0].label}`} Locations by Injury Score ({`${selected_date_range[0].current_period_range}`})</b>
+            <b>{`${top_label[0].label}`} Locations by Injury Score ({periods[0].current_label})</b>
             <span style="display:block; font-size: 12px; color: #6c757d;">
                 Select a location on the map for details. Select it again to clear. Refresh the page to reset.
             </span>
@@ -420,13 +588,48 @@ defaultValue={['Fatal', 'Major', 'Minor']}
                 ]} />
         </BaseMap>
         <Note>Each dot is an intersection or a block. The purple lines represent DC's High Injury Network.</Note>
+        </Tab>
+        <Tab label="{periods[0].current_short} vs {periods[0].prior_short}">
+        <div style="font-size: 14px;">
+            <b>Change in Injury Score, {periods[0].current_label} vs {periods[0].prior_label}</b>
+            <span style="display:block; font-size: 12px; color: #6c757d;">
+                Red: higher than in {periods[0].prior_label}. Green: lower. Select a location on the map for details.
+            </span>
+        </div>
+        <BaseMap
+            height=560
+            startingZoom=12
+            basemap={`https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png?key=${import.meta.env.VITE_CARTO_KEY}`}
+            attribution='© <a href="https://carto.com/attributions">CARTO</a>, © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+        >
+            <Areas data={unique_hin} geoJsonUrl='https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Frontend/main/static/High_Injury_Network.geojson' geoId=GIS_ID areaCol=GIS_ID borderColor=#9d00ff color=#1C00ff00 ignoreZoom=true
+                tooltip={[{id: 'ROUTENAME'}]} />
+            {#if yoy_map.length > 0}
+            <Points data={yoy_map} name=loc_select lat=LATITUDE long=LONGITUDE value="Change in Injury Score"
+                min={-yoy_map[0].diff_abs} max={yoy_map[0].diff_abs}
+                colorPalette={['#16a34a', '#f7f7f7', '#dc2626']} opacity=0.8 ignoreZoom=false
+                tooltipClass="vz-wrap-tooltip"
+                tooltip={[
+                    {id: 'location_name', valueClass: 'text-l font-semibold', showColumnName: false},
+                    {id: 'loc_sub', showColumnName: false},
+                    {id: 'cur_pts', title: `Injury Score ${periods[0].current_label}`},
+                    {id: 'pri_pts', title: `Injury Score ${periods[0].prior_label}`},
+                    {id: 'difference', title: 'Change', fmt: '+#,##0;-#,##0;0'}
+                ]} />
+            {/if}
+        </BaseMap>
+        <Note>Each dot is an intersection or a block whose Injury Score changed. The purple lines represent DC's High Injury Network.</Note>
+        </Tab>
+        </Tabs>
         <Note>
             The latest crash record in the dataset is from <Value data={last_record} column="latest_record"/> and the data was last updated on <Value data={last_record} column="latest_update"/> hrs.
         </Note>
     </Group>
     <Group>
+        <Tabs id="table_tabs">
+        <Tab label="{periods[0].current_label}">
         <div style="font-size: 14px; margin-bottom: 4px;">
-            <b>{`${top_label[0].label}`} Locations Ranked by Injury Score ({`${selected_date_range[0].current_period_range}`})</b>
+            <b>{`${top_label[0].label}`} Locations Ranked by Injury Score ({periods[0].current_label})</b>
             <span style="display:block; font-size: 12px; color: #6c757d;">
                 Select a row to see the location up close. Select it again to clear. Select a header to sort.
             </span>
@@ -461,12 +664,49 @@ defaultValue={['Fatal', 'Major', 'Minor']}
             No locations have fatalities or injuries for the selected filters. Try a longer date range, more road users or severities, or another ward, ANC or SMD.
         </Note>
         {/if}
+        </Tab>
+        <Tab label="{periods[0].current_short} vs {periods[0].prior_short}">
+        <div style="font-size: 14px; margin-bottom: 4px;">
+            <b>{`${top_label[0].label}`} Changes in Injury Score, {periods[0].current_label} vs {periods[0].prior_label}</b>
+            <span style="display:block; font-size: 12px; color: #6c757d;">
+                Largest changes first, up or down. Select a row to see the location up close. Select a header to sort.
+            </span>
+        </div>
+        {#if yoy_base.length > 0}
+        <SelectableTable
+            data={yoy_base}
+            name=loc_pick_yoy
+            valueCol=LOCATION_ID
+            itemLabel=locations
+            rows=12
+            rowShading=true
+            collapseOnSelect=true
+            wrapTitles=true
+            columns={[
+                { id: 'location_name', title: 'Location', sub: 'loc_sub' },
+                { id: 'cur_pts',       title: periods[0].current_label, fmt: 'num' },
+                { id: 'pri_pts',       title: periods[0].prior_label, fmt: 'num' },
+                { id: 'difference',    title: 'Diff', fmt: 'delta', downIsGood: true },
+                { id: 'pct_change',    title: '% Diff', fmt: 'pct' }
+            ]}
+        />
+        <Note>
+            Injury Score in each period (10 per fatality, 5 per major injury, 1 per minor injury) and the change between them. % Diff is blank when the earlier period had no fatalities or injuries.<br/>
+            The comparison period is {periods[0].prior_label}: the same dates one year earlier, or whole years earlier for ranges longer than a year, so the two periods never overlap.
+        </Note>
+        {:else}
+        <Note>
+            No changes for the selected filters.
+        </Note>
+        {/if}
+        </Tab>
+        </Tabs>
 
         {#if selected_loc.length === 1}
         <div style="font-size: 14px; margin-top: 12px;">
             <b>{selected_loc[0].location_name}</b>
             <span style="display:block; font-size: 12px; color: #6c757d;">
-                {selected_loc[0].location_type}{selected_loc[0].ward ? ` · Ward ${selected_loc[0].ward} · ANC ${selected_loc[0].anc} · SMD ${selected_loc[0].smd}` : ''} · rank {selected_loc[0].city_rank} · Injury Score {selected_loc[0].inj_pts}
+                {selected_loc[0].location_type}{selected_loc[0].ward ? ` · Ward ${selected_loc[0].ward} · ANC ${selected_loc[0].anc} · SMD ${selected_loc[0].smd}` : ''} · {selected_loc[0].city_rank ? `rank ${selected_loc[0].city_rank} · ` : ''}Injury Score {selected_loc[0].inj_pts} ({periods[0].current_label})
             </span>
         </div>
         {#if selected_loc[0].location_flag && selected_loc[0].errors_included}
@@ -534,13 +774,17 @@ defaultValue={['Fatal', 'Major', 'Minor']}
 </Grid>
 </div>
 
-<Details title="How to use this page">
+<div id="how-to-use">
+{#key howToKey}
+<Details title="How to use this page" open={howToKey > 0}>
 
 Each location is an **intersection** or a **block**, named the way MPD reports crashes. A crash within 100 feet of an intersection counts at that intersection; otherwise it counts on the nearest block within 200 feet. Blocks longer than 1,000 feet are split into parts of about 500 feet, each named after its nearest intersection.
 
 Locations rank by **Injury Score**, which weighs each road user injured by severity, following the DDOT High Injury Network methodology: **10 per fatality, 5 per major injury, 1 per minor injury**. Ties rank by fatalities, then major injuries, then crashes. The score counts only the fatalities and injuries that match the **Road User**, **Age**, **Severity** and date filters, so selecting only Pedestrian ranks locations by pedestrian fatalities and injuries alone.
 
 Each location is listed under one **SMD**, the one with most of its fatalities and injuries across all years, and under that SMD's **ANC** and **ward**. The Ward, ANC, SMD and Locations filters narrow the list without changing the rank, so a rank always means the same thing: the location's place citywide.
+
+**Comparing periods.** The second tab over the map and the table compares each location's Injury Score with the same dates one year earlier, for example 2026 YTD with 2025 YTD. Date ranges longer than a year compare with the same dates whole years earlier, so the two periods never overlap. The map colors each location by the change, red for higher and green for lower. The table lists the largest changes first, up or down, including locations with no fatalities or injuries in the current period. Small numbers swing easily: a single fatality changes the score by 10.
 
 **Reading the ranking.** One fatality adds 10 to the score, so a single fatal crash can put a location near the top. Read the counts next to the score: injuries across several crashes show a pattern; a single crash may be one event. Use the **Severity** filter to rank without fatalities, or on fatalities and major injuries alone.
 
@@ -549,6 +793,8 @@ Each location is listed under one **SMD**, the one with most of its fatalities a
 About 3% of fatalities and injuries are in crashes more than 200 feet from any intersection or block (ramps, parking lots, off-network spots); they are not assigned to a location and do not appear here.
 
 </Details>
+{/key}
+</div>
 
 <style>
   /* Map tooltips: Leaflet keeps tooltips on one line, so long location names ran
