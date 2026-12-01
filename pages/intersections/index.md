@@ -212,7 +212,8 @@ FROM labels
 
 ```sql inj_prior
 -- Same as inj, over the comparison period.
-SELECT LOCATION_ID, CCN, SEVERITY, "COUNT",
+SELECT
+    LOCATION_ID, CCN, REPORTDATE, MODE, SEVERITY, AGE, TYPE_OF_CRASH, "COUNT",
     CASE SEVERITY WHEN 'Fatal' THEN 10 WHEN 'Major' THEN 5 WHEN 'Minor' THEN 1 ELSE 0 END
         * "COUNT" AS pts
 FROM crashes.crashes
@@ -322,7 +323,6 @@ SELECT
     i.* EXCLUDE (in_area),
     b.cur_pts, b.pri_pts,
     b.cur_pts - b.pri_pts AS difference,
-    CASE WHEN b.pri_pts > 0 THEN (b.cur_pts - b.pri_pts) / b.pri_pts END AS pct_change,
     t.city_rank
 FROM both_periods b
 JOIN ${loc_info} i USING (LOCATION_ID)
@@ -420,41 +420,85 @@ WHERE i.LOCATION_ID IN (SELECT LOCATION_ID FROM ${sel_id})
 ```
 
 ```sql sel_groups_open
--- Year groups start open when the date range sits inside one calendar year
+-- Period groups start open when the date range sits inside one calendar year
 -- (Year to Today, Last Year, Last 30 Days in mid-year), closed when it spans years.
 SELECT YEAR('${inputs.date_range.start}'::DATE) = YEAR('${inputs.date_range.end}'::DATE) AS open
 ```
 
-```sql sel_by_mode
--- Fatalities and injuries at the selected location, by road user.
+```sql sel_history
+-- The selected location by year since 2017, over the same calendar window each
+-- year: the selected dates' window when they sit inside one calendar year
+-- (Year to Today -> Jan 1 to the latest date, every year), otherwise full
+-- calendar years. Injury Score stacked by severity, plus the count of injured
+-- road users (second axis). Same road user, age, severity and location error
+-- filters as the rest of the page.
+WITH p AS (
+    SELECT start_date, end_date,
+        YEAR(start_date) = YEAR(end_date - INTERVAL '1 day') AS one_year
+    FROM ${periods}
+),
+years AS (
+    SELECT y::INTEGER AS y
+    FROM range(2017, (SELECT YEAR(MAX(LAST_RECORD)) FROM crashes.crashes) + 1) t(y)
+),
+win AS (
+    SELECT y,
+        CASE WHEN one_year THEN start_date - to_years(YEAR(start_date)::INTEGER - y)
+             ELSE make_date(y, 1, 1) END AS w_start,
+        CASE WHEN one_year THEN end_date - to_years(YEAR(start_date)::INTEGER - y)
+             ELSE make_date(y + 1, 1, 1) END AS w_end,
+        one_year
+    FROM years, p
+),
+c AS (
+    SELECT REPORTDATE, SEVERITY, "COUNT"
+    FROM crashes.crashes
+    WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${sel_id})
+      AND MODE IN ${inputs.multi_mode_dd.value}
+      AND SEVERITY IN ${inputs.multi_severity.value}
+      AND AGE BETWEEN ${inputs.min_age.value} AND ${inputs.max_age.value}
+      AND ('${inputs.magnets.value}' = 'include' OR MAGNET_STATUS IS NULL)
+)
 SELECT
-    MODE AS road_user,
-    SUM(CASE WHEN SEVERITY = 'Fatal' THEN "COUNT" ELSE 0 END) AS killed,
-    SUM(CASE WHEN SEVERITY = 'Major' THEN "COUNT" ELSE 0 END) AS major,
-    SUM(CASE WHEN SEVERITY = 'Minor' THEN "COUNT" ELSE 0 END) AS minor,
-    SUM(pts) AS score
-FROM ${inj}
-WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${sel_id})
-GROUP BY MODE
-ORDER BY score DESC, road_user
+    -- a window that runs past the latest record is only partly in: "2026 YTD"
+    w.y::VARCHAR || CASE WHEN w.w_end > (SELECT MAX(LAST_RECORD) FROM crashes.crashes)::DATE + INTERVAL '1 day'
+                         THEN ' YTD' ELSE '' END AS year,
+    COALESCE(SUM(CASE WHEN c.SEVERITY = 'Fatal' THEN 10 * c."COUNT" END), 0) AS "Fatal",
+    COALESCE(SUM(CASE WHEN c.SEVERITY = 'Major' THEN  5 * c."COUNT" END), 0) AS "Major",
+    COALESCE(SUM(CASE WHEN c.SEVERITY = 'Minor' THEN      c."COUNT" END), 0) AS "Minor",
+    COALESCE(SUM(c."COUNT"), 0) AS "Injured Road Users",
+    ANY_VALUE(CASE WHEN w.one_year
+        THEN strftime(w.w_start, '%b %-d') || ' to ' || strftime(w.w_end - INTERVAL '1 day', '%b %-d') || ' of each year'
+        ELSE 'Full calendar years' END) AS window_label
+FROM win w
+LEFT JOIN c ON c.REPORTDATE >= w.w_start AND c.REPORTDATE < w.w_end
+GROUP BY w.y, w.one_year, w.w_end
+ORDER BY w.y
 ```
 
 ```sql sel_crashes
--- One row per fatality or injury at the selected location, newest first,
--- grouped by year in the table ("2025 (12)": year and its count).
+-- Fatalities and injuries at the selected location in this period and in the
+-- comparison period, grouped by period in the table ("2026 YTD (3)").
+WITH both_periods AS (
+    SELECT 1 AS period_order, (SELECT current_label FROM ${periods}) AS period, * FROM ${inj}
+    WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${sel_id})
+    UNION ALL
+    SELECT 2, (SELECT prior_label FROM ${periods}), LOCATION_ID, CCN, REPORTDATE, MODE, SEVERITY, AGE,
+           TYPE_OF_CRASH, "COUNT", pts, NULL, NULL
+    FROM ${inj_prior}
+    WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${sel_id})
+)
 SELECT
+    period || ' (' || COUNT(*) OVER (PARTITION BY period_order) || ')' AS period_group,
     REPORTDATE,
-    YEAR(REPORTDATE)::VARCHAR || ' (' || COUNT(*) OVER (PARTITION BY YEAR(REPORTDATE)) || ')' AS year_group,
     MODE          AS road_user,
     SEVERITY      AS severity,
     CASE WHEN AGE >= 120 THEN NULL ELSE AGE END AS age,
     TYPE_OF_CRASH AS crash_type,
     pts           AS score,
-    CCN,
-    LATITUDE, LONGITUDE
-FROM ${inj}
-WHERE LOCATION_ID IN (SELECT LOCATION_ID FROM ${sel_id})
-ORDER BY REPORTDATE DESC
+    CCN
+FROM both_periods
+ORDER BY period_order, REPORTDATE DESC
 ```
 
 Ranks intersections and blocks in DC by the road users injured in crashes there. It uses DDOT's High Injury Network severity score (<a href="#how-to-use" on:click|preventDefault={openHowTo}>see more</a>). Use the **Road User** filter to focus on one group, for example pedestrians.
@@ -558,8 +602,8 @@ defaultValue={['Fatal', 'Major', 'Minor']}
 <div class="invert-on-mobile">
 <Grid cols=2>
     <Group>
-        <Tabs id="map_tabs">
-        <Tab label="{periods[0].current_label}">
+        <Tabs>
+        <Tab id="current" selected label="{periods[0].current_label}">
         <div style="font-size: 14px;">
             <b>{`${top_label[0].label}`} Locations by Injury Score ({periods[0].current_label})</b>
             <span style="display:block; font-size: 12px; color: #6c757d;">
@@ -589,11 +633,11 @@ defaultValue={['Fatal', 'Major', 'Minor']}
         </BaseMap>
         <Note>Each dot is an intersection or a block. The purple lines represent DC's High Injury Network.</Note>
         </Tab>
-        <Tab label="{periods[0].current_short} vs {periods[0].prior_short}">
+        <Tab id="yoy" label="{periods[0].current_short} vs {periods[0].prior_short}">
         <div style="font-size: 14px;">
             <b>Change in Injury Score, {periods[0].current_label} vs {periods[0].prior_label}</b>
             <span style="display:block; font-size: 12px; color: #6c757d;">
-                Red: higher than in {periods[0].prior_label}. Green: lower. Select a location on the map for details.
+                Red: higher than in {periods[0].prior_label}. Blue: lower. Select a location on the map for details.
             </span>
         </div>
         <BaseMap
@@ -607,7 +651,7 @@ defaultValue={['Fatal', 'Major', 'Minor']}
             {#if yoy_map.length > 0}
             <Points data={yoy_map} name=loc_select lat=LATITUDE long=LONGITUDE value="Change in Injury Score"
                 min={-yoy_map[0].diff_abs} max={yoy_map[0].diff_abs}
-                colorPalette={['#16a34a', '#f7f7f7', '#dc2626']} opacity=0.8 ignoreZoom=false
+                colorPalette={['#2166ac', '#f7f7f7', '#b2182b']} opacity=0.8 ignoreZoom=false
                 tooltipClass="vz-wrap-tooltip"
                 tooltip={[
                     {id: 'location_name', valueClass: 'text-l font-semibold', showColumnName: false},
@@ -626,8 +670,8 @@ defaultValue={['Fatal', 'Major', 'Minor']}
         </Note>
     </Group>
     <Group>
-        <Tabs id="table_tabs">
-        <Tab label="{periods[0].current_label}">
+        <Tabs>
+        <Tab id="current" selected label="{periods[0].current_label}">
         <div style="font-size: 14px; margin-bottom: 4px;">
             <b>{`${top_label[0].label}`} Locations Ranked by Injury Score ({periods[0].current_label})</b>
             <span style="display:block; font-size: 12px; color: #6c757d;">
@@ -665,7 +709,7 @@ defaultValue={['Fatal', 'Major', 'Minor']}
         </Note>
         {/if}
         </Tab>
-        <Tab label="{periods[0].current_short} vs {periods[0].prior_short}">
+        <Tab id="yoy" label="{periods[0].current_short} vs {periods[0].prior_short}">
         <div style="font-size: 14px; margin-bottom: 4px;">
             <b>{`${top_label[0].label}`} Changes in Injury Score, {periods[0].current_label} vs {periods[0].prior_label}</b>
             <span style="display:block; font-size: 12px; color: #6c757d;">
@@ -686,12 +730,12 @@ defaultValue={['Fatal', 'Major', 'Minor']}
                 { id: 'location_name', title: 'Location', sub: 'loc_sub' },
                 { id: 'cur_pts',       title: periods[0].current_label, fmt: 'num' },
                 { id: 'pri_pts',       title: periods[0].prior_label, fmt: 'num' },
-                { id: 'difference',    title: 'Diff', fmt: 'delta', downIsGood: true },
-                { id: 'pct_change',    title: '% Diff', fmt: 'pct' }
+                { id: 'difference',    title: 'Diff', fmt: 'delta', downIsGood: true,
+                  deltaColors: { good: '#2166ac', bad: '#b2182b' } }
             ]}
         />
         <Note>
-            Injury Score in each period (10 per fatality, 5 per major injury, 1 per minor injury) and the change between them. % Diff is blank when the earlier period had no fatalities or injuries.<br/>
+            Injury Score in each period (10 per fatality, 5 per major injury, 1 per minor injury) and the change between them.<br/>
             The comparison period is {periods[0].prior_label}: the same dates one year earlier, or whole years earlier for ranges longer than a year, so the two periods never overlap.
         </Note>
         {:else}
@@ -750,18 +794,29 @@ defaultValue={['Fatal', 'Major', 'Minor']}
             Gray outline: {selected_loc[0].location_type === 'Intersection' ? 'the 100 ft radius around the intersection' : 'the block'}. Crashes at one location often share the same few points and would hide each other, so the dot sums all of them at the location's center. Its color shows the most severe: <span style="color:#ff5a53">●</span> fatality, <span style="color:#ff9412">●</span> major injury, <span style="color:#d4b800">●</span> minor injury only.
         </Note>
 
-        <DataTable data={sel_by_mode} rows=all rowShading=true wrapTitles=true totalRow=true title="Fatalities and Injuries by Road User">
-            <Column id=road_user title="Road User" totalAgg="Total"/>
-            <Column id=killed    title="Fatalities"/>
-            <Column id=major     title="Major Injuries"/>
-            <Column id=minor     title="Minor Injuries"/>
-            <Column id=score     title="Injury Score"/>
-        </DataTable>
+        {#if sel_history.length > 0}
+        <BarChart
+            data={sel_history}
+            x=year
+            y={['Fatal', 'Major', 'Minor']}
+            y2="Injured Road Users"
+            y2SeriesType=line
+            type=stacked
+            labels=true
+            seriesColors={{'Fatal': '#ff5a53', 'Major': '#ff9412', 'Minor': '#ffdf00', 'Injured Road Users': '#334155'}}
+            yAxisTitle="Injury Score"
+            y2AxisTitle="Injured Road Users"
+            title="Injury Score by Year"
+            subtitle={`${sel_history[0].window_label}. Bars: Injury Score by severity. Line: injured road users.`}
+            xType=category
+            chartAreaHeight=220
+        />
+        {/if}
 
         <DataTable data={sel_crashes} rows=all search=true rowShading=true wrapTitles=true
-            groupBy=year_group groupType=accordion subtotals=true groupsOpen={sel_groups_open[0].open}
-            title="Fatalities and Injuries ({sel_crashes.length})">
-            <!-- The year row shows "2025 (10)" in the first column; the rows show their own dates. -->
+            groupBy=period_group groupType=accordion subtotals=true groupsOpen={sel_groups_open[0].open}
+            title="Fatalities and Injuries, {periods[0].current_label} vs {periods[0].prior_label}">
+            <!-- The period row shows "2026 YTD (3)" in the first column; the rows show their own dates. -->
             <Column id=REPORTDATE title="Date" fmt='mm/dd/yy hh:mm'/>
             <Column id=road_user  title="Road User" totalAgg=" "/>
             <Column id=severity   title="Severity" totalAgg=" "/>
@@ -784,7 +839,7 @@ Locations rank by **Injury Score**, which weighs each road user injured by sever
 
 Each location is listed under one **SMD**, the one with most of its fatalities and injuries across all years, and under that SMD's **ANC** and **ward**. The Ward, ANC, SMD and Locations filters narrow the list without changing the rank, so a rank always means the same thing: the location's place citywide.
 
-**Comparing periods.** The second tab over the map and the table compares each location's Injury Score with the same dates one year earlier, for example 2026 YTD with 2025 YTD. Date ranges longer than a year compare with the same dates whole years earlier, so the two periods never overlap. The map colors each location by the change, red for higher and green for lower. The table lists the largest changes first, up or down, including locations with no fatalities or injuries in the current period. Small numbers swing easily: a single fatality changes the score by 10.
+**Comparing periods.** The second tab over the map and the table compares each location's Injury Score with the same dates one year earlier, for example 2026 YTD with 2025 YTD. Date ranges longer than a year compare with the same dates whole years earlier, so the two periods never overlap. The map colors each location by the change, red for higher and blue for lower. The table lists the largest changes first, up or down, including locations with no fatalities or injuries in the current period. Small numbers swing easily: a single fatality changes the score by 10.
 
 **Reading the ranking.** One fatality adds 10 to the score, so a single fatal crash can put a location near the top. Read the counts next to the score: injuries across several crashes show a pattern; a single crash may be one event. Use the **Severity** filter to rank without fatalities, or on fatalities and major injuries alone.
 
