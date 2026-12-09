@@ -39,15 +39,18 @@ WHERE SEVERITY IN ${inputs.multi_severity.value}
 ```sql age_mode
 WITH buckets(bucket_order, bucket_label, lower_bound, upper_bound) AS (
     VALUES
-        (0,    '0-10',   0,   10),
-        (11,   '11-20',  11,  20),
-        (21,   '21-30',  21,  30),
-        (31,   '31-40',  31,  40),
-        (41,   '41-50',  41,  50),
-        (51,   '51-60',  51,  60),
-        (61,   '61-70',  61,  70),
-        (71,   '71-80',  71,  80),
-        (81,   '> 80',   81,  110)
+        (0,   '0-4',    0,   4),
+        (1,   '5-10',   5,   10),
+        (2,   '11-13',  11,  13),
+        (3,   '14-18',  14,  18),
+        (4,   '19-22',  19,  22),
+        (5,   '23-30',  23,  30),
+        (6,   '31-40',  31,  40),
+        (7,   '41-50',  41,  50),
+        (8,   '51-60',  51,  60),
+        (9,   '61-70',  61,  70),
+        (10,  '71-80',  71,  80),
+        (11,  '> 80',   81,  110)
 ),
 null_bucket AS (
     SELECT 9999 AS bucket_order, 'Null' AS bucket_label, 120 AS lower_bound, 120 AS upper_bound
@@ -222,15 +225,18 @@ prior_date_label AS (
 -- Buckets
 buckets(bucket_order, bucket_label, lower_bound, upper_bound) AS (
     VALUES
-        (0,    '0-10',   0,   10),
-        (11,   '11-20',  11,  20),
-        (21,   '21-30',  21,  30),
-        (31,   '31-40',  31,  40),
-        (41,   '41-50',  41,  50),
-        (51,   '51-60',  51,  60),
-        (61,   '61-70',  61,  70),
-        (71,   '71-80',  71,  80),
-        (81,   '> 80',   81,  110)
+        (0,   '0-4',    0,   4),
+        (1,   '5-10',   5,   10),
+        (2,   '11-13',  11,  13),
+        (3,   '14-18',  14,  18),
+        (4,   '19-22',  19,  22),
+        (5,   '23-30',  23,  30),
+        (6,   '31-40',  31,  40),
+        (7,   '41-50',  41,  50),
+        (8,   '51-60',  51,  60),
+        (9,   '61-70',  61,  70),
+        (10,  '71-80',  71,  80),
+        (11,  '> 80',   81,  110)
 ),
 null_bucket AS (
     SELECT 9999 AS bucket_order, 'Null' AS bucket_label, 120 AS lower_bound, 120 AS upper_bound
@@ -453,7 +459,7 @@ defaultValue={
     title="Road User"
     multiple=true
     selectAllByDefault=true
-    description="*Limited historical coverage"
+    description="*Only fatal"
 />
 
 <Dropdown 
@@ -568,12 +574,12 @@ defaultValue={
       <tr>
         <td><img src="https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Backend/main/Icons/motorcyclist.png" alt="Motorcyclist Icon" width="32"></td>
         <td>Motorcyclist*</td>
-        <td>A person riding a motorcycle or motor-driven cycle. *Injury coverage before 2021 is being verified.</td>
+        <td>A person riding a motorcycle or motor-driven cycle. *Fatal only.</td>
       </tr>
       <tr>
         <td><img src="https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Backend/main/Icons/scooterist.png" alt="Scooterist Icon" width="32"></td>
         <td>Scooterist*</td>
-        <td>A person riding a standing scooter, e-scooter, or personal mobility device. *Injuries available from 2021 onward.</td>
+        <td>A person riding a standing scooter, e-scooter, or personal mobility device. *Fatal only.</td>
       </tr>
       <tr>
         <td><img src="https://raw.githubusercontent.com/rafaelmorenoco/Crash-Injury-Dashboard-Backend/main/Icons/unknown.png" alt="Other Icon" width="32"></td>
