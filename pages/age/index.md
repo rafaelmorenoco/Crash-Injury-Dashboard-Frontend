@@ -431,22 +431,47 @@ avg_counts AS (
 grid AS (
     SELECT b.bucket_order, b.bucket_label, s.severity, per.period_order
     FROM buckets b, severity_list s, (VALUES (0), (1)) per(period_order)
+),
+exact AS (
+    SELECT
+        g.bucket_order,
+        g.period_order,
+        g.bucket_label || CASE WHEN g.period_order = 1
+                               THEN ' (''' || (SELECT current_year_short FROM date_info) || ')'
+                               ELSE ' (''' || (SELECT first_yy FROM avg_label) || '-''' || (SELECT last_yy FROM avg_label) || ' Avg)'
+                          END AS bucket_label,
+        g.severity AS SEVERITY,
+        COALESCE(CASE WHEN g.period_order = 1 THEN cc.injuries ELSE ac.injuries END, 0) AS val,
+        CASE WHEN g.period_order = 1 THEN (SELECT current_period_range FROM date_info)
+             ELSE (SELECT avg_period_range FROM avg_label) END AS YTD
+    FROM grid g
+    LEFT JOIN current_counts cc ON g.period_order = 1 AND cc.bucket_order = g.bucket_order AND cc.SEVERITY = g.severity
+    LEFT JOIN avg_counts     ac ON g.period_order = 0 AND ac.bucket_order = g.bucket_order AND ac.SEVERITY = g.severity
+),
+-- 6. Largest remainder (Hamilton) rounding within each bar: floor every segment,
+--    then give the leftover units to the segments with the largest remainders,
+--    so the segments add up to the rounded bar total
+hamilton AS (
+    SELECT
+        *,
+        FLOOR(val) AS base,
+        ROUND(SUM(val) OVER (PARTITION BY bucket_order, period_order))
+          - SUM(FLOOR(val)) OVER (PARTITION BY bucket_order, period_order) AS leftover,
+        ROW_NUMBER() OVER (
+            PARTITION BY bucket_order, period_order
+            ORDER BY ROUND(val - FLOOR(val), 6) DESC, val DESC
+        ) AS remainder_rank
+    FROM exact
 )
 SELECT
-    g.bucket_label || CASE WHEN g.period_order = 1
-                           THEN ' (''' || (SELECT current_year_short FROM date_info) || ')'
-                           ELSE ' (''' || (SELECT first_yy FROM avg_label) || '-''' || (SELECT last_yy FROM avg_label) || ' Avg)'
-                      END AS bucket_label,
-    g.severity AS SEVERITY,
-    ROUND(COALESCE(CASE WHEN g.period_order = 1 THEN cc.injuries ELSE ac.injuries END, 0), 1) AS Injuries,
-    CASE WHEN g.period_order = 1 THEN (SELECT current_period_range FROM date_info)
-         ELSE (SELECT avg_period_range FROM avg_label) END AS YTD,
+    bucket_label,
+    SEVERITY,
+    CAST(base + CASE WHEN remainder_rank <= leftover THEN 1 ELSE 0 END AS INTEGER) AS Injuries,
+    YTD,
     (SELECT current_period_range FROM date_info) || ' vs ' || (SELECT avg_period_range FROM avg_label) AS PERIOD_TITLE
-FROM grid g
-LEFT JOIN current_counts cc ON g.period_order = 1 AND cc.bucket_order = g.bucket_order AND cc.SEVERITY = g.severity
-LEFT JOIN avg_counts     ac ON g.period_order = 0 AND ac.bucket_order = g.bucket_order AND ac.SEVERITY = g.severity
-ORDER BY g.bucket_order, g.period_order,
-         CASE g.severity WHEN 'Minor' THEN 1 WHEN 'Major' THEN 2 WHEN 'Fatal' THEN 3 END
+FROM hamilton
+ORDER BY bucket_order, period_order,
+         CASE SEVERITY WHEN 'Minor' THEN 1 WHEN 'Major' THEN 2 WHEN 'Fatal' THEN 3 END
 ```
 
 ```sql mode_severity_selection
