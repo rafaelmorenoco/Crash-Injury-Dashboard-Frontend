@@ -466,6 +466,8 @@ hamilton AS (
 SELECT
     bucket_label,
     SEVERITY,
+    -- Chart series: the average gets its own faded series per severity
+    SEVERITY || CASE WHEN period_order = 0 THEN ' (Avg)' ELSE '' END AS SERIES,
     CAST(base + CASE WHEN remainder_rank <= leftover THEN 1 ELSE 0 END AS INTEGER) AS Injuries,
     YTD,
     (SELECT current_period_range FROM date_info) || ' vs ' || (SELECT avg_period_range FROM avg_label) AS PERIOD_TITLE
@@ -673,9 +675,12 @@ defaultValue={
             chartAreaHeight=320
             x="bucket_label" 
             y="Injuries"
-            series="SEVERITY"
-            seriesOrder={['Minor','Major','Fatal']}
-            seriesColors={{"Minor": '#ffdf00',"Major": '#ff9412',"Fatal": '#ff5a53'}}
+            series="SERIES"
+            seriesOrder={['Minor','Major','Fatal','Minor (Avg)','Major (Avg)','Fatal (Avg)']}
+            seriesColors={{
+              "Minor": '#ffdf00', "Major": '#ff9412', "Fatal": '#ff5a53',
+              "Minor (Avg)": '#fff299', "Major (Avg)": '#ffd4a0', "Fatal (Avg)": '#ffbdba'
+            }}
             labels={true} 
             labelFmt="#,##0"
             yAxisTitle="Count" 
