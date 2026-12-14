@@ -320,6 +320,134 @@ FROM (
 ORDER BY bucket_order, YTD;
 ```
 
+```sql age_yoy_avg
+WITH
+-- 1. Current window, capped at the latest record (same logic as age_yoy)
+report_date_range AS (
+    SELECT
+      CASE
+        WHEN '${inputs.date_range.end}'::DATE
+             >= (SELECT MAX(LAST_RECORD)::DATE FROM crashes.crashes)
+        THEN (SELECT MAX(LAST_RECORD)::DATE FROM crashes.crashes) + INTERVAL '1 day'
+        ELSE '${inputs.date_range.end}'::DATE + INTERVAL '1 day'
+      END AS end_date,
+      '${inputs.date_range.start}'::DATE AS start_date
+),
+date_info AS (
+    SELECT
+        start_date,
+        end_date,
+        CASE
+            WHEN start_date = DATE_TRUNC('year', start_date)
+             AND end_date   = DATE_TRUNC('year', start_date) + INTERVAL '1 year'
+            THEN EXTRACT(YEAR FROM start_date)::VARCHAR
+            WHEN start_date = DATE_TRUNC('year', CURRENT_DATE)
+             AND '${inputs.date_range.end}'::DATE = end_date - INTERVAL '1 day'
+            THEN EXTRACT(YEAR FROM (end_date - INTERVAL '1 day'))::VARCHAR || ' YTD'
+            ELSE strftime(start_date, '%m/%d/%y') || '-' || strftime(end_date - INTERVAL '1 day', '%m/%d/%y')
+        END AS current_period_range,
+        EXTRACT(YEAR FROM end_date - INTERVAL '1 day') % 100 AS current_year_short
+    FROM report_date_range
+),
+-- 2. Window length in whole years (1 for any range up to a year), same guard as age_yoy
+offset_period AS (
+    SELECT
+      CASE
+        WHEN end_date > start_date + INTERVAL '5 year' THEN (SELECT 1/0)
+        WHEN end_date > start_date + INTERVAL '4 year' THEN 5
+        WHEN end_date > start_date + INTERVAL '3 year' THEN 4
+        WHEN end_date > start_date + INTERVAL '2 year' THEN 3
+        WHEN end_date > start_date + INTERVAL '1 year' THEN 2
+        ELSE 1
+      END AS yrs
+    FROM date_info
+),
+-- 3. The five prior windows: same dates shifted back 1x..5x the window length
+prior_windows AS (
+    SELECT
+      k,
+      d.start_date - TO_YEARS(CAST(k * o.yrs AS INTEGER)) AS p_start,
+      d.end_date   - TO_YEARS(CAST(k * o.yrs AS INTEGER)) AS p_end
+    FROM date_info d, offset_period o, range(1, 6) t(k)
+),
+avg_label AS (
+    SELECT
+      EXTRACT(YEAR FROM MIN(p_end) - INTERVAL '1 day') % 100 AS first_yy,
+      EXTRACT(YEAR FROM MAX(p_end) - INTERVAL '1 day') % 100 AS last_yy,
+      CASE
+        WHEN (SELECT current_period_range FROM date_info) LIKE '% YTD'
+        THEN EXTRACT(YEAR FROM MIN(p_end) - INTERVAL '1 day')::VARCHAR || '-'
+             || EXTRACT(YEAR FROM MAX(p_end) - INTERVAL '1 day')::VARCHAR || ' YTD Avg'
+        ELSE 'Prior 5-Period Avg'
+      END AS avg_period_range
+    FROM prior_windows
+),
+buckets(bucket_order, bucket_label, lower_bound, upper_bound) AS (
+    VALUES
+        (0,   '0-4',    0,   4),
+        (1,   '5-10',   5,   10),
+        (2,   '11-13',  11,  13),
+        (3,   '14-18',  14,  18),
+        (4,   '19-22',  19,  22),
+        (5,   '23-30',  23,  30),
+        (6,   '31-40',  31,  40),
+        (7,   '41-50',  41,  50),
+        (8,   '51-60',  51,  60),
+        (9,   '61-70',  61,  70),
+        (10,  '71-80',  71,  80),
+        (11,  '> 80',   81,  110),
+        (9999,'Null',   120, 120)
+),
+severity_list AS (
+    SELECT severity
+    FROM (VALUES ('Minor'), ('Major'), ('Fatal')) t(severity)
+    WHERE severity IN ${inputs.multi_severity.value}
+),
+-- 4. Filtered people, tagged with bucket (filters identical to age_yoy)
+people AS (
+    SELECT c.REPORTDATE, c.SEVERITY, c.COUNT, b.bucket_order
+    FROM crashes.crashes c
+    JOIN buckets b
+      ON CAST(c.AGE AS INTEGER) BETWEEN b.lower_bound AND b.upper_bound
+    WHERE c.MODE IN ${inputs.multi_mode_dd.value}
+      AND c.SEVERITY IN ${inputs.multi_severity.value}
+      AND c.AGE BETWEEN ${inputs.min_age.value}
+                    AND (CASE WHEN ${inputs.min_age.value} <> 0 AND ${inputs.max_age.value} = 120
+                              THEN 119 ELSE ${inputs.max_age.value} END)
+),
+current_counts AS (
+    SELECT p.bucket_order, p.SEVERITY, SUM(p.COUNT) AS injuries
+    FROM people p, date_info d
+    WHERE p.REPORTDATE >= d.start_date AND p.REPORTDATE < d.end_date
+    GROUP BY 1, 2
+),
+avg_counts AS (
+    SELECT p.bucket_order, p.SEVERITY, SUM(p.COUNT) / 5.0 AS injuries
+    FROM people p
+    JOIN prior_windows w ON p.REPORTDATE >= w.p_start AND p.REPORTDATE < w.p_end
+    GROUP BY 1, 2
+),
+-- 5. Every bucket x severity x period, zero-filled so the stacks line up
+grid AS (
+    SELECT b.bucket_order, b.bucket_label, s.severity, per.period_order
+    FROM buckets b, severity_list s, (VALUES (0), (1)) per(period_order)
+)
+SELECT
+    g.bucket_label || CASE WHEN g.period_order = 1
+                           THEN ' (''' || (SELECT current_year_short FROM date_info) || ')'
+                           ELSE ' (''' || (SELECT first_yy FROM avg_label) || '-''' || (SELECT last_yy FROM avg_label) || ' Avg)'
+                      END AS bucket_label,
+    g.severity AS SEVERITY,
+    ROUND(COALESCE(CASE WHEN g.period_order = 1 THEN cc.injuries ELSE ac.injuries END, 0), 1) AS Injuries,
+    CASE WHEN g.period_order = 1 THEN (SELECT current_period_range FROM date_info)
+         ELSE (SELECT avg_period_range FROM avg_label) END AS YTD
+FROM grid g
+LEFT JOIN current_counts cc ON g.period_order = 1 AND cc.bucket_order = g.bucket_order AND cc.SEVERITY = g.severity
+LEFT JOIN avg_counts     ac ON g.period_order = 0 AND ac.bucket_order = g.bucket_order AND ac.SEVERITY = g.severity
+ORDER BY g.bucket_order, g.period_order,
+         CASE g.severity WHEN 'Minor' THEN 1 WHEN 'Major' THEN 2 WHEN 'Fatal' THEN 3 END
+```
+
 ```sql mode_severity_selection
 WITH
   -- 1. Get the total number of unique modes in the entire table
@@ -512,17 +640,19 @@ defaultValue={
     </Group>
     <Group>
         <div style="font-size: 14px;">
-            <b>Year Over Year Age Breakdown of {`${mode_severity_selection[0].SEVERITY_SELECTION}`} for {mode_severity_selection[0].MODE_SELECTION}</b>
+            <b>{age_yoy_avg[age_yoy_avg.length - 1].YTD} vs {age_yoy_avg[0].YTD} Age Breakdown of {`${mode_severity_selection[0].SEVERITY_SELECTION}`} for {mode_severity_selection[0].MODE_SELECTION}</b>
         </div>
         <BarChart 
-            data={age_yoy}
-            chartAreaHeight=160
+            data={age_yoy_avg}
+            chartAreaHeight=320
             x="bucket_label" 
             y="Injuries"
+            series="SEVERITY"
+            seriesOrder={['Minor','Major','Fatal']}
+            seriesColors={{"Minor": '#ffdf00',"Major": '#ff9412',"Fatal": '#ff5a53'}}
             labels={true} 
+            labelFmt="#,##0.#"
             yAxisTitle="Count" 
-            series=YTD
-            seriesOrder={[age_yoy[1].YTD,age_yoy[0].YTD]}
             xAxisLabels={true} 
             xTickMarks={true} 
             leftPadding={10} 
