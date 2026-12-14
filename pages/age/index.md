@@ -679,7 +679,7 @@ defaultValue={
             seriesOrder={['Minor','Major','Fatal','Minor (Avg)','Major (Avg)','Fatal (Avg)']}
             seriesColors={{
               "Minor": '#ffdf00', "Major": '#ff9412', "Fatal": '#ff5a53',
-              "Minor (Avg)": '#fff299', "Major (Avg)": '#ffd4a0', "Fatal (Avg)": '#ffbdba'
+              "Minor (Avg)": '#bfdbfe', "Major (Avg)": '#60a5fa', "Fatal (Avg)": '#2563eb'
             }}
             labels={true} 
             labelFmt="#,##0"
