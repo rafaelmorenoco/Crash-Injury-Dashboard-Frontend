@@ -440,7 +440,8 @@ SELECT
     g.severity AS SEVERITY,
     ROUND(COALESCE(CASE WHEN g.period_order = 1 THEN cc.injuries ELSE ac.injuries END, 0), 1) AS Injuries,
     CASE WHEN g.period_order = 1 THEN (SELECT current_period_range FROM date_info)
-         ELSE (SELECT avg_period_range FROM avg_label) END AS YTD
+         ELSE (SELECT avg_period_range FROM avg_label) END AS YTD,
+    (SELECT current_period_range FROM date_info) || ' vs ' || (SELECT avg_period_range FROM avg_label) AS PERIOD_TITLE
 FROM grid g
 LEFT JOIN current_counts cc ON g.period_order = 1 AND cc.bucket_order = g.bucket_order AND cc.SEVERITY = g.severity
 LEFT JOIN avg_counts     ac ON g.period_order = 0 AND ac.bucket_order = g.bucket_order AND ac.SEVERITY = g.severity
@@ -640,7 +641,7 @@ defaultValue={
     </Group>
     <Group>
         <div style="font-size: 14px;">
-            <b>{age_yoy_avg[age_yoy_avg.length - 1].YTD} vs {age_yoy_avg[0].YTD} Age Breakdown of {`${mode_severity_selection[0].SEVERITY_SELECTION}`} for {mode_severity_selection[0].MODE_SELECTION}</b>
+            <b>{age_yoy_avg[0].PERIOD_TITLE} Age Breakdown of {`${mode_severity_selection[0].SEVERITY_SELECTION}`} for {mode_severity_selection[0].MODE_SELECTION}</b>
         </div>
         <BarChart 
             data={age_yoy_avg}
