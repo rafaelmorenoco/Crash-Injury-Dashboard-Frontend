@@ -366,7 +366,8 @@ FROM yearly_counts yc
 LEFT JOIN current_year_count cyc
   ON yc.SEVERITY = cyc.SEVERITY
  AND cyc.yr = (SELECT current_year FROM date_info)
-ORDER BY yc.yr DESC, yc.SEVERITY;
+ORDER BY yc.yr DESC,
+         CASE yc.SEVERITY WHEN 'Minor' THEN 1 WHEN 'Major' THEN 2 WHEN 'Fatal' THEN 3 END;
 ```
 
 ```sql cy_avg
@@ -551,7 +552,8 @@ SELECT
   END AS Percent_Diff_from_previous,
   strftime('%m/%d', yc.cy_start_date) || '-' || strftime('%m/%d', yc.cy_end_date) AS Date_Range
 FROM yearly_counts yc
-ORDER BY yc.yr DESC, yc.SEVERITY;
+ORDER BY yc.yr DESC,
+         CASE yc.SEVERITY WHEN 'Minor' THEN 1 WHEN 'Major' THEN 2 WHEN 'Fatal' THEN 3 END;
 ```
 
 <Dropdown
@@ -654,6 +656,7 @@ description="By default, there is a two-day lag after the latest update"
           x="Year" 
           y="Count" 
           series="SEVERITY"
+          seriesOrder={['Minor','Major','Fatal']}
           seriesColors={{"Minor": '#ffdf00',"Major": '#ff9412',"Fatal": '#ff5a53'}}
           labels={true} 
           xAxisLabels={true} 
@@ -729,6 +732,7 @@ end={
           x="Year" 
           y="Count" 
           series="SEVERITY"
+          seriesOrder={['Minor','Major','Fatal']}
           seriesColors={{"Minor": '#ffdf00',"Major": '#ff9412',"Fatal": '#ff5a53'}}
           labels={true} 
           xAxisLabels={true} 
