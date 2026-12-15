@@ -322,11 +322,11 @@ WITH
     WHERE year_string IN ${inputs.multi_year.value}
     ORDER BY year_string DESC
   ),
-  -- Now include severity in the grouping
+  -- Group by road user for the chart series
   yearly_counts AS (
     SELECT 
       y.yr,
-      c.SEVERITY,
+      c.MODE,
       SUM(c."COUNT") AS year_count
     FROM years y
     CROSS JOIN date_info d
@@ -344,17 +344,17 @@ WITH
                           ELSE ${inputs.max_age.value}
                         END
                        )
-    GROUP BY y.yr, c.SEVERITY
+    GROUP BY y.yr, c.MODE
   ),
   current_year_count AS (
-    SELECT yr, SEVERITY, year_count AS current_count
+    SELECT yr, MODE, year_count AS current_count
     FROM yearly_counts, date_info
     WHERE yr = current_year
   )
   
 SELECT 
   yc.yr AS Year,
-  yc.SEVERITY,
+  yc.MODE,
   COALESCE(yc.year_count, 0) AS Count,
   COALESCE(cyc.current_count, 0) - COALESCE(yc.year_count, 0) AS Diff_from_current,
   CASE 
@@ -364,10 +364,10 @@ SELECT
   (SELECT date_range_label FROM date_info) AS Date_Range
 FROM yearly_counts yc
 LEFT JOIN current_year_count cyc
-  ON yc.SEVERITY = cyc.SEVERITY
+  ON yc.MODE = cyc.MODE
  AND cyc.yr = (SELECT current_year FROM date_info)
 ORDER BY yc.yr DESC,
-         CASE yc.SEVERITY WHEN 'Minor' THEN 1 WHEN 'Major' THEN 2 WHEN 'Fatal' THEN 3 END;
+         CASE yc.MODE WHEN 'Pedestrian' THEN 1 WHEN 'Bicyclist' THEN 2 WHEN 'Passenger' THEN 3 WHEN 'Driver' THEN 4 WHEN 'Other' THEN 5 WHEN 'Scooterist*' THEN 6 WHEN 'Motorcyclist*' THEN 7 END;
 ```
 
 ```sql cy_avg
@@ -514,7 +514,7 @@ WITH
   yearly_counts AS (
     SELECT
       ay.yr,
-      c.SEVERITY,
+      c.MODE,
       SUM(c."COUNT") AS year_count,
       (SELECT cy_start_date FROM date_info_cy) AS cy_start_date,
       (SELECT cy_end_date FROM date_info_cy) AS cy_end_date
@@ -534,26 +534,26 @@ WITH
                           ELSE ${inputs.max_age.value}
                         END
                        )
-    GROUP BY ay.yr, c.SEVERITY
+    GROUP BY ay.yr, c.MODE
   )
 SELECT
   yc.yr AS Year,
-  yc.SEVERITY,
+  yc.MODE,
   COALESCE(yc.year_count, 0) AS Count,
   CASE
-    WHEN LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.SEVERITY ORDER BY yc.yr DESC) IS NULL THEN 0
-    ELSE LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.SEVERITY ORDER BY yc.yr DESC) - COALESCE(yc.year_count, 0)
+    WHEN LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.MODE ORDER BY yc.yr DESC) IS NULL THEN 0
+    ELSE LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.MODE ORDER BY yc.yr DESC) - COALESCE(yc.year_count, 0)
   END AS Diff_from_previous,
   CASE
-    WHEN LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.SEVERITY ORDER BY yc.yr DESC) IS NULL
-         OR LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.SEVERITY ORDER BY yc.yr DESC) = 0 THEN 0
-    ELSE (LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.SEVERITY ORDER BY yc.yr DESC) - COALESCE(yc.year_count, 0)) * 1.0
-         / LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.SEVERITY ORDER BY yc.yr DESC)
+    WHEN LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.MODE ORDER BY yc.yr DESC) IS NULL
+         OR LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.MODE ORDER BY yc.yr DESC) = 0 THEN 0
+    ELSE (LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.MODE ORDER BY yc.yr DESC) - COALESCE(yc.year_count, 0)) * 1.0
+         / LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.MODE ORDER BY yc.yr DESC)
   END AS Percent_Diff_from_previous,
   strftime('%m/%d', yc.cy_start_date) || '-' || strftime('%m/%d', yc.cy_end_date) AS Date_Range
 FROM yearly_counts yc
 ORDER BY yc.yr DESC,
-         CASE yc.SEVERITY WHEN 'Minor' THEN 1 WHEN 'Major' THEN 2 WHEN 'Fatal' THEN 3 END;
+         CASE yc.MODE WHEN 'Pedestrian' THEN 1 WHEN 'Bicyclist' THEN 2 WHEN 'Passenger' THEN 3 WHEN 'Driver' THEN 4 WHEN 'Other' THEN 5 WHEN 'Scooterist*' THEN 6 WHEN 'Motorcyclist*' THEN 7 END;
 ```
 
 <Dropdown
@@ -655,9 +655,17 @@ description="By default, there is a two-day lag after the latest update"
           chartAreaHeight=225 
           x="Year" 
           y="Count" 
-          series="SEVERITY"
-          seriesOrder={['Minor','Major','Fatal']}
-          seriesColors={{"Minor": '#ffdf00',"Major": '#ff9412',"Fatal": '#ff5a53'}}
+          series="MODE"
+          seriesOrder={['Pedestrian','Bicyclist','Passenger','Driver','Other','Scooterist*','Motorcyclist*']}
+          seriesColors={{
+            "Driver":        '#2563EB',
+            "Passenger":     '#38BDF8',
+            "Pedestrian":    '#EC4899',
+            "Bicyclist":     '#10B981',
+            "Scooterist*":   '#34F5C5',
+            "Motorcyclist*": '#D946EF',
+            "Other":         '#94A3B8'
+          }}
           labels={true} 
           xAxisLabels={true} 
           xTickMarks={true} 
@@ -731,9 +739,17 @@ end={
           chartAreaHeight=202
           x="Year" 
           y="Count" 
-          series="SEVERITY"
-          seriesOrder={['Minor','Major','Fatal']}
-          seriesColors={{"Minor": '#ffdf00',"Major": '#ff9412',"Fatal": '#ff5a53'}}
+          series="MODE"
+          seriesOrder={['Pedestrian','Bicyclist','Passenger','Driver','Other','Scooterist*','Motorcyclist*']}
+          seriesColors={{
+            "Driver":        '#2563EB',
+            "Passenger":     '#38BDF8',
+            "Pedestrian":    '#EC4899',
+            "Bicyclist":     '#10B981',
+            "Scooterist*":   '#34F5C5',
+            "Motorcyclist*": '#D946EF',
+            "Other":         '#94A3B8'
+          }}
           labels={true} 
           xAxisLabels={true} 
           xTickMarks={true} 
