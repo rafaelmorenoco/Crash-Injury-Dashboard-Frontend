@@ -354,7 +354,7 @@ WITH
   
 SELECT 
   yc.yr AS Year,
-  yc.MODE,
+  REPLACE(yc.MODE, '*', '') AS MODE,
   COALESCE(yc.year_count, 0) AS Count,
   COALESCE(cyc.current_count, 0) - COALESCE(yc.year_count, 0) AS Diff_from_current,
   CASE 
@@ -538,7 +538,7 @@ WITH
   )
 SELECT
   yc.yr AS Year,
-  yc.MODE,
+  REPLACE(yc.MODE, '*', '') AS MODE,
   COALESCE(yc.year_count, 0) AS Count,
   CASE
     WHEN LAG(COALESCE(yc.year_count, 0)) OVER (PARTITION BY yc.MODE ORDER BY yc.yr DESC) IS NULL THEN 0
@@ -656,14 +656,14 @@ description="By default, there is a two-day lag after the latest update"
           x="Year" 
           y="Count" 
           series="MODE"
-          seriesOrder={['Pedestrian','Bicyclist','Passenger','Driver','Other','Scooterist*','Motorcyclist*']}
+          seriesOrder={['Pedestrian','Bicyclist','Passenger','Driver','Other','Scooterist','Motorcyclist']}
           seriesColors={{
             "Driver":        '#2563EB',
             "Passenger":     '#38BDF8',
             "Pedestrian":    '#EC4899',
             "Bicyclist":     '#10B981',
-            "Scooterist*":   '#34F5C5',
-            "Motorcyclist*": '#D946EF',
+            "Scooterist":    '#34F5C5',
+            "Motorcyclist":  '#D946EF',
             "Other":         '#94A3B8'
           }}
           labels={true} 
@@ -740,14 +740,14 @@ end={
           x="Year" 
           y="Count" 
           series="MODE"
-          seriesOrder={['Pedestrian','Bicyclist','Passenger','Driver','Other','Scooterist*','Motorcyclist*']}
+          seriesOrder={['Pedestrian','Bicyclist','Passenger','Driver','Other','Scooterist','Motorcyclist']}
           seriesColors={{
             "Driver":        '#2563EB',
             "Passenger":     '#38BDF8',
             "Pedestrian":    '#EC4899',
             "Bicyclist":     '#10B981',
-            "Scooterist*":   '#34F5C5',
-            "Motorcyclist*": '#D946EF',
+            "Scooterist":    '#34F5C5',
+            "Motorcyclist":  '#D946EF',
             "Other":         '#94A3B8'
           }}
           labels={true} 
