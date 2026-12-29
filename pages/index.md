@@ -1493,16 +1493,18 @@ params AS (
         -- Year labels
         extract(year FROM dr.max_report_date_excl - INTERVAL '1 day') AS current_year,
         extract(year FROM dr.max_report_date_excl - INTERVAL '1 year' - INTERVAL '1 day') AS year_prior,
-        -- inFirstWeek OR (fatal=0 OR major=0)
+        -- inFirstWeek OR (fatal=0 AND major=0)
         CASE
             WHEN (
                 -- First week of data: Jan 1–9
                 (extract(month FROM current_date) = 1 AND extract(day FROM current_date) <= 9)
                 OR
-                -- Fallback: no Fatal OR no Major crashes yet this year
-                (SELECT fatal_this_year FROM severity_counts) = 0
-                OR
-                (SELECT major_this_year FROM severity_counts) = 0
+                -- Fallback: no Fatal AND no Major crashes yet this year
+                (
+                    (SELECT fatal_this_year FROM severity_counts) = 0
+                    AND
+                    (SELECT major_this_year FROM severity_counts) = 0
+                )
             )
             THEN TRUE
             ELSE FALSE
@@ -1587,16 +1589,18 @@ params AS (
         dr.max_report_date_excl AS current_year_end_excl,
         -- Year label for current year
         extract(year FROM dr.max_report_date_excl - INTERVAL '1 day') AS current_year,
-        -- inFirstWeek OR (fatal=0 OR major=0)
+        -- inFirstWeek OR (fatal=0 AND major=0)
         CASE
             WHEN (
                 -- First week of data: Jan 1–9
                 (extract(month FROM current_date) = 1 AND extract(day FROM current_date) <= 9)
                 OR
-                -- Fallback: no Fatal OR no Major crashes yet this year
-                (SELECT fatal_this_year FROM severity_counts) = 0
-                OR
-                (SELECT major_this_year FROM severity_counts) = 0
+                -- Fallback: no Fatal AND no Major crashes yet this year
+                (
+                    (SELECT fatal_this_year FROM severity_counts) = 0
+                    AND
+                    (SELECT major_this_year FROM severity_counts) = 0
+                )
             )
             THEN TRUE
             ELSE FALSE
@@ -1717,16 +1721,18 @@ params AS (
         -- Year labels
         extract(year FROM dr.max_report_date_excl - INTERVAL '1 day') AS current_year,
         extract(year FROM dr.max_report_date_excl - INTERVAL '1 year' - INTERVAL '1 day') AS year_prior,
-        -- inFirstWeek OR (fatal=0 OR major=0)
+        -- inFirstWeek OR (fatal=0 AND major=0)
         CASE
             WHEN (
                 -- First week of data: Jan 1–9
                 (extract(month FROM current_date) = 1 AND extract(day FROM current_date) <= 9)
                 OR
-                -- Fallback: no Fatal OR no Major crashes yet this year
-                (SELECT fatal_this_year FROM severity_counts) = 0
-                OR
-                (SELECT major_this_year FROM severity_counts) = 0
+                -- Fallback: no Fatal AND no Major crashes yet this year
+                (
+                    (SELECT fatal_this_year FROM severity_counts) = 0
+                    AND
+                    (SELECT major_this_year FROM severity_counts) = 0
+                )
             )
             THEN TRUE
             ELSE FALSE
@@ -1810,16 +1816,18 @@ params AS (
         dr.max_report_date_excl AS current_year_end_excl,
         -- Year label for current year
         extract(year FROM dr.max_report_date_excl - INTERVAL '1 day') AS current_year,
-        -- inFirstWeek OR (fatal=0 OR major=0)
+        -- inFirstWeek OR (fatal=0 AND major=0)
         CASE
             WHEN (
                 -- First week of data: Jan 1–9
                 (extract(month FROM current_date) = 1 AND extract(day FROM current_date) <= 9)
                 OR
-                -- Fallback: no Fatal OR no Major crashes yet this year
-                (SELECT fatal_this_year FROM severity_counts) = 0
-                OR
-                (SELECT major_this_year FROM severity_counts) = 0
+                -- Fallback: no Fatal AND no Major crashes yet this year
+                (
+                    (SELECT fatal_this_year FROM severity_counts) = 0
+                    AND
+                    (SELECT major_this_year FROM severity_counts) = 0
+                )
             )
             THEN TRUE
             ELSE FALSE
