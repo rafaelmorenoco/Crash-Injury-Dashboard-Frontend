@@ -1031,7 +1031,12 @@ echartsOptions={{animation: false}}
           const noMajorThisYear = (has_major[0].m_count === 0);
           // If first week OR (no fatal AND no major) → show Last Year
           const showLastYear = inFirstWeek || (noFatalThisYear && noMajorThisYear);
-          return showLastYear ? 'Last Year' : 'Year to Today';
+          // "Last Year" counts back from the last record. Around New Year the last record
+          // can still be in the prior year (reporting lag); then "Year to Today" covers that year.
+          const lastRecordYear = Number(String(last_record?.[0]?.end_date ?? '').slice(0, 4));
+          const dataStillInPriorYear = lastRecordYear > 0 && lastRecordYear < year;
+          if (!showLastYear) return 'Year to Today';
+          return dataStillInPriorYear ? 'Year to Today' : 'Last Year';
         })()
       }
       description="By default, there is a two-day lag after the latest update"
@@ -1142,7 +1147,12 @@ echartsOptions={{animation: false}}
           const noMajorThisYear = (has_major[0].m_count === 0);
           // If first week OR (no fatal AND no major) → show Last Year
           const showLastYear = inFirstWeek || (noFatalThisYear && noMajorThisYear);
-          return showLastYear ? 'Last Year' : 'Year to Today';
+          // "Last Year" counts back from the last record. Around New Year the last record
+          // can still be in the prior year (reporting lag); then "Year to Today" covers that year.
+          const lastRecordYear = Number(String(last_record?.[0]?.end_date ?? '').slice(0, 4));
+          const dataStillInPriorYear = lastRecordYear > 0 && lastRecordYear < year;
+          if (!showLastYear) return 'Year to Today';
+          return dataStillInPriorYear ? 'Year to Today' : 'Last Year';
         })()
       }
       description="By default, there is a two-day lag after the latest update"
