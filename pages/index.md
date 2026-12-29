@@ -2103,7 +2103,7 @@ defaultValue={
         <Alert status="positive">
           <div markdown style="font-size: 14px;">
 
-            Since Mayor Bowser launched Vision Zero in 2015, the District has transformed how we design and use our streets, strengthening laws, expanding education, redesigning roads and intersections, lowering speed limits, and increasing enforcement to make travel safer for everyone. Learn more: [Progress Timeline](/Progress/).
+            Since the launch of Vision Zero in 2015, the District has transformed how we design and use our streets, strengthening laws, expanding education, redesigning roads and intersections, lowering speed limits, and increasing enforcement to make travel safer for everyone. Learn more: [Progress Timeline](/Progress/).
 
           </div>
         </Alert>
@@ -2189,7 +2189,7 @@ defaultValue={
         <Alert status="positive">
           <div markdown style="font-size: 14px;">
 
-            Since Mayor Bowser launched Vision Zero in 2015, the District has transformed how we design and use our streets, strengthening laws, expanding education, redesigning roads and intersections, lowering speed limits, and increasing enforcement to make travel safer for everyone. [Progress Timeline](/Progress/).
+            Since the launch of Vision Zero in 2015, the District has transformed how we design and use our streets, strengthening laws, expanding education, redesigning roads and intersections, lowering speed limits, and increasing enforcement to make travel safer for everyone. [Progress Timeline](/Progress/).
 
           </div>
         </Alert>
