@@ -348,7 +348,7 @@ defaultValue={
     const today = new Date();
     const day = today.getDate();
     const notInFirstWeek = (day > 9);
-    const noMajorFatal = (has_fatal[0].f_count === 0 || has_major[0].m_count === 0);
+    const noMajorFatal = (has_fatal[0].f_count === 0 && has_major[0].m_count === 0);
     const shouldIncludeMinor = notInFirstWeek && noMajorFatal;
     return shouldIncludeMinor
       ? ['Fatal', 'Major', 'Minor']
