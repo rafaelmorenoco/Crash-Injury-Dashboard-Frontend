@@ -69,7 +69,12 @@ ORDER BY w.WARD_ID;
 ```
 
 ```sql period_comp_ward
+-- Compares the selected dates with the same dates in earlier years. compare_years:
+-- 1 = the prior year, 3 or 5 = the average of the prior 3 or 5 years.
 WITH 
+    compare AS (
+        SELECT '${inputs.compare_years.value}'::INT AS n
+    ),
     report_date_range AS (
         SELECT
         CASE 
@@ -113,8 +118,24 @@ WITH
             WHEN end_date > start_date + INTERVAL '2 year' THEN INTERVAL '3 year'
             WHEN end_date > start_date + INTERVAL '1 year' THEN INTERVAL '2 year'
             ELSE INTERVAL '1 year'
-        END AS interval_offset
+        END AS interval_offset,
+        -- Averages need a range of one year or less, or the years would overlap, and
+        -- every averaged year inside the data (injury records start in 2017)
+        CASE
+            WHEN (SELECT n FROM compare) = 1 THEN NULL
+            WHEN end_date > start_date + INTERVAL '1 year' THEN 'Averages need a date range of one year or less.'
+            WHEN start_date - TO_YEARS((SELECT n FROM compare)) < DATE '2017-01-01'
+                THEN 'There is not enough history for this average. Injury records start in 2017.'
+        END AS compare_problem
         FROM date_info
+    ),
+    -- One row per earlier period: 1 for the prior year, 3 or 5 for an average
+    prior_windows AS (
+        SELECT
+            start_date - k * interval_offset AS window_start,
+            end_date   - k * interval_offset AS window_end
+        FROM offset_period, (SELECT UNNEST(RANGE(1, (SELECT n + 1 FROM compare)))::INT AS k)
+        WHERE compare_problem IS NULL
     ),
     unique_ward AS (
         SELECT 
@@ -150,23 +171,19 @@ WITH
         GROUP BY 
             crashes.WARD
     ),
-    prior_period AS (
+    -- People in all the earlier periods combined
+    prior_sum AS (
         SELECT 
-            crashes.WARD, 
-            SUM(crashes.COUNT) AS sum_count
+            ua.WARD, 
+            COALESCE(SUM(crashes.COUNT), 0)::BIGINT AS sum_all
         FROM 
-            crashes.crashes 
-        JOIN 
-            unique_ward ua 
+            unique_ward ua
+        CROSS JOIN prior_windows pw
+        LEFT JOIN crashes.crashes 
             ON crashes.WARD = ua.WARD
-        WHERE 
-            crashes.SEVERITY IN ${inputs.multi_severity.value} 
+            AND crashes.SEVERITY IN ${inputs.multi_severity.value} 
             AND crashes.MODE IN ${inputs.multi_mode_dd.value}
-            AND crashes.REPORTDATE BETWEEN (
-                    (SELECT start_date FROM date_info) - (SELECT interval_offset FROM offset_period)
-                ) AND (
-                    (SELECT end_date FROM date_info) - (SELECT interval_offset FROM offset_period)
-                )
+            AND crashes.REPORTDATE BETWEEN pw.window_start AND pw.window_end
             AND crashes.AGE BETWEEN ${inputs.min_age.value}
                                 AND (
                                     CASE 
@@ -177,7 +194,24 @@ WITH
                                     END
                                     )
         GROUP BY 
-            crashes.WARD
+            ua.WARD
+    ),
+    -- Largest remainder (Hamilton) rounding: every ward gets the whole part of its
+    -- average, then the wards with the largest remainders get one more until the wards
+    -- add up to the rounded citywide average. With one prior year nothing changes.
+    prior_ranked AS (
+        SELECT
+            WARD,
+            sum_all // n AS whole,
+            ROW_NUMBER() OVER (ORDER BY sum_all % n DESC, sum_all DESC, WARD) AS rn,
+            (ROUND(SUM(sum_all) OVER () / n) - SUM(sum_all // n) OVER ())::BIGINT AS leftover
+        FROM prior_sum, compare
+    ),
+    prior_period AS (
+        SELECT
+            WARD,
+            whole + CASE WHEN rn <= leftover THEN 1 ELSE 0 END AS sum_count
+        FROM prior_ranked
     ),
     prior_date_info AS (
         SELECT
@@ -187,6 +221,16 @@ WITH
     prior_date_label AS (
         SELECT
             CASE
+                -- Averages → "2023⁃2025 Avg", "2023⁃2025 YTD Avg", or "Prior 3-Year Avg"
+                WHEN (SELECT n FROM compare) > 1 THEN
+                    CASE
+                        WHEN (SELECT compare_problem FROM offset_period) IS NULL
+                         AND (SELECT date_range_label FROM date_info) NOT LIKE '%/%'
+                        THEN (EXTRACT(YEAR FROM prior_start_date) + 1 - (SELECT n FROM compare))::INT::VARCHAR
+                            || '⁃' || EXTRACT(YEAR FROM prior_start_date)::INT::VARCHAR
+                            || CASE WHEN (SELECT date_range_label FROM date_info) LIKE '%YTD' THEN ' YTD Avg' ELSE ' Avg' END
+                        ELSE 'Prior ' || (SELECT n FROM compare)::VARCHAR || '-Year Avg'
+                    END
                 -- Full calendar year → "YYYY"
                 WHEN prior_start_date = DATE_TRUNC('year', prior_start_date)
                 AND prior_end_date   = DATE_TRUNC('year', prior_start_date) + INTERVAL '1 year'
@@ -206,7 +250,7 @@ WITH
     totals AS (
         SELECT 
             SUM(COALESCE(cp.sum_count, 0)) AS current_period_total,
-            SUM(COALESCE(pp.sum_count, 0)) AS prior_period_total
+            SUM(pp.sum_count) AS prior_period_total
         FROM 
             unique_ward mas
         LEFT JOIN current_period cp ON mas.WARD = cp.WARD
@@ -215,8 +259,8 @@ WITH
 SELECT 
     mas.WARD,
     COALESCE(cp.sum_count, 0) AS current_period_sum, 
-    COALESCE(pp.sum_count, 0) AS prior_period_sum, 
-    COALESCE(cp.sum_count, 0) - COALESCE(pp.sum_count, 0) AS difference,
+    pp.sum_count AS prior_period_sum,      -- empty when compare_problem is set
+    COALESCE(cp.sum_count, 0) - pp.sum_count AS difference,
     CASE 
         WHEN COALESCE(cp.sum_count, 0) = 0 THEN NULL
         WHEN COALESCE(pp.sum_count, 0) != 0 THEN ((COALESCE(cp.sum_count, 0) - COALESCE(pp.sum_count, 0))
@@ -225,6 +269,7 @@ SELECT
     END AS percentage_change,
     (SELECT date_range_label FROM date_info) AS current_period_range,
     (SELECT prior_date_range_label FROM prior_date_label) AS prior_period_range,
+    (SELECT compare_problem FROM offset_period) AS compare_problem,
     CASE 
         WHEN totals.prior_period_total != 0 THEN (
             (totals.current_period_total - totals.prior_period_total) / totals.prior_period_total
@@ -326,6 +371,12 @@ presetRanges={['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'Last 6 Months', '
 description="By default, there is a two-day lag after the latest update"
 />
 
+<Dropdown name="compare_years" title="Compare To" defaultValue="1" description="Compares the selected dates with the same dates in earlier years.">
+    <DropdownOption value="1" valueLabel="Prior Year"/>
+    <DropdownOption value="3" valueLabel="Prior 3-Year Avg"/>
+    <DropdownOption value="5" valueLabel="Prior 5-Year Avg"/>
+</Dropdown>
+
 <Dropdown
 data={unique_severity}
 name="multi_severity"
@@ -401,10 +452,15 @@ defaultValue={
         </Note>
     </Group>
     <Group>
+        {#if period_comp_ward[0].compare_problem}
+        <Alert status=warning>
+            {period_comp_ward[0].compare_problem} Choose other dates or a different comparison.
+        </Alert>
+        {/if}
         <DataTable data={period_comp_ward} sort="current_period_sum desc" title="Year Over Year Comparison of {`${mode_severity_selection[0].SEVERITY_SELECTION}`} for {`${mode_severity_selection[0].MODE_SELECTION}`} by Ward" totalRow=true wrapTitles=true rowShading=true>
             <Column id=WARD title="Ward" totalAgg="Total"/>
             <Column id=current_period_sum title={`${period_comp_ward[0].current_period_range}`} />
-            <Column id=prior_period_sum title={`${period_comp_ward[0].prior_period_range}`}  />
+            <Column id=prior_period_sum title={`${period_comp_ward[0].prior_period_range}`} description={inputs.compare_years.value === '1' ? undefined : 'Average counts are rounded using the largest remainder (Hamilton) method, so the wards add up to the total.'} />
             <Column id=difference title="Diff" contentType=delta downIsGood=True />
             <Column id=percentage_change fmt='pct0' title="% Diff" totalAgg={period_comp_ward[0].total_percentage_change} totalFmt='pct0'/> 
         </DataTable>
