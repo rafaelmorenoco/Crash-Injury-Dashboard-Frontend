@@ -672,7 +672,8 @@ FROM
   total_modes_cte;
 ```
 
-<DateRange
+<DateRangePicker
+  name="date_range"
   start="2014-01-01"
   end={
     (last_record && last_record[0] && last_record[0].end_date)
@@ -705,41 +706,8 @@ FROM
           }).format(twoDaysAgo);
         })()
   }
-  name="date_range"
-  presetRanges={[
-    'Last 7 Days',
-    'Last 30 Days',
-    'Last 90 Days',
-    'Last 6 Months',
-    'Last 12 Months',
-    'Month to Today',
-    'Last Month',
-    'Year to Today',
-    'Last Year'
-  ]}
-  defaultValue={
-    (() => {
-      const fmt = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/New_York'
-      });
-      // Get today's date in ET as YYYY-MM-DD
-      const todayStr = fmt.format(new Date());
-      const [year, month, day] = todayStr.split('-').map(Number);
-      // First week of the year = Jan 1–9 (ET)
-      const inFirstWeek = (month === 1 && day <= 9);
-      // Fatal count from fatal count query
-      const noFatalThisYear = (has_fatal[0].f_count === 0);
-      // If first week OR no fatal data → show Last Year
-      // Only show YTD when BOTH are false
-      const showLastYear = inFirstWeek || noFatalThisYear;
-      // "Last Year" counts back from the last record. Around New Year the last record
-      // can still be in the prior year (reporting lag); then "Year to Today" covers that year.
-      const lastRecordYear = Number(String(last_record?.[0]?.end_date ?? '').slice(0, 4));
-      const dataStillInPriorYear = lastRecordYear > 0 && lastRecordYear < year;
-      if (!showLastYear) return 'Year to Today';
-      return dataStillInPriorYear ? 'Year to Today' : 'Last Year';
-    })()
-  }
+  presetRanges={['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'Last 6 Months', 'Last 12 Months', 'Month to Date', 'Last Month', 'Year to Date', 'Last Year']}
+  noDataThisYear={has_fatal[0].f_count === 0}
   description="By default, there is a two-day lag after the latest update"
 />
 
