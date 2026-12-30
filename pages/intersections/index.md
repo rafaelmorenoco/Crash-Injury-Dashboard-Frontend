@@ -416,7 +416,7 @@ WHERE i.LOCATION_ID IN (SELECT LOCATION_ID FROM ${sel_id})
 
 ```sql sel_groups_open
 -- Year groups start open when the date range sits inside one calendar year
--- (Year to Today, Last Year, Last 30 Days in mid-year), closed when it spans years.
+-- (Year to Date, Last Year, Last 30 Days in mid-year), closed when it spans years.
 SELECT YEAR('${inputs.date_range.start}'::DATE) = YEAR('${inputs.date_range.end}'::DATE) AS open
 ```
 
@@ -456,7 +456,7 @@ ORDER BY REPORTDATE DESC
 ```sql sel_years
 -- Year Over Year detail: the selected location's fatalities and injuries in
 -- every year since 2017, over the same calendar window each year: the selected
--- dates' window when they sit inside one calendar year (Year to Today -> Jan 1
+-- dates' window when they sit inside one calendar year (Year to Date -> Jan 1
 -- to the latest date, every year), otherwise full calendar years. One group per
 -- year ("2025 YTD (7)"), closed by default, with its Injury Score subtotal.
 WITH p AS (
@@ -532,39 +532,11 @@ Ranks intersections and blocks in DC by the road users injured in crashes there.
 Select a location on the map or a row in the table to see it up close. Select it again to clear. Use the map or the table, not both: clear one selection before starting a new one in the other.
 </Alert>
 
-<DateRange
-start="2017-01-01"
-end={
-    (last_record && last_record[0] && last_record[0].end_date)
-    ? `${last_record[0].end_date}`
-    : (() => {
-        const twoDaysAgo = new Date(new Date().setDate(new Date().getDate() - 2));
-        return new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'America/New_York'
-        }).format(twoDaysAgo);
-        })()
-}
-disableAutoDefault={true}
+<DateRangePicker
 name="date_range"
-presetRanges={['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'Last 6 Months', 'Last 12 Months', 'Month to Today', 'Last Month', 'Year to Today', 'Last Year', 'All Time']}
-defaultValue={
-  (() => {
-    const fmt = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/New_York'
-    });
-    // Get today's date in ET as YYYY-MM-DD
-    const todayStr = fmt.format(new Date());
-    const [year, month, day] = todayStr.split('-').map(Number);
-    // First week of the year = Jan 1–9 (ET)
-    const inFirstWeek = (month === 1 && day <= 9);
-    // "Last Year" counts back from the last record. Around New Year the last record
-    // can still be in the prior year (reporting lag); then "Year to Today" covers that year.
-    const lastRecordYear = Number(String(last_record?.[0]?.end_date ?? '').slice(0, 4));
-    const dataStillInPriorYear = lastRecordYear > 0 && lastRecordYear < year;
-    if (!inFirstWeek) return 'Year to Today';
-    return dataStillInPriorYear ? 'Year to Today' : 'Last Year';
-  })()
-}
+start="2017-01-01"
+end={last_record?.[0]?.end_date}
+presetRanges={['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'Last 6 Months', 'Last 12 Months', 'Month to Date', 'Last Month', 'Year to Date', 'Last Year', 'All Time']}
 description="By default, there is a two-day lag after the latest update. Crashes at any one location are rare, so longer ranges give more stable rankings."
 />
 
@@ -950,7 +922,7 @@ Locations rank by **Injury Score**, which weighs each road user injured by sever
 
 Each location is listed under one **SMD**, the one with most of its fatalities and injuries across all years, and under that SMD's **ANC** and **ward**. The Ward, ANC, SMD and Locations filters narrow the list without changing the rank, so a rank always means the same thing: the location's place citywide.
 
-**Comparing periods.** The **Year Over Year** tab compares each location's Injury Score with the same dates one year earlier, for example 2026 YTD with 2025 YTD. Date ranges longer than a year compare with the same dates whole years earlier, so the two periods never overlap. The map colors each location by the change, magenta for higher and cyan for lower. The table lists the largest changes first, up or down, including locations with no fatalities or injuries in the current period. Select a location there to list its fatalities and injuries in every year since 2017, over the same dates each year (for example, January 1 to the latest date for Year to Today), one closed group per year with its Injury Score. Small numbers swing easily: a single fatality changes the score by 10.
+**Comparing periods.** The **Year Over Year** tab compares each location's Injury Score with the same dates one year earlier, for example 2026 YTD with 2025 YTD. Date ranges longer than a year compare with the same dates whole years earlier, so the two periods never overlap. The map colors each location by the change, magenta for higher and cyan for lower. The table lists the largest changes first, up or down, including locations with no fatalities or injuries in the current period. Select a location there to list its fatalities and injuries in every year since 2017, over the same dates each year (for example, January 1 to the latest date for Year to Date), one closed group per year with its Injury Score. Small numbers swing easily: a single fatality changes the score by 10.
 
 **Reading the ranking.** One fatality adds 10 to the score, so a single fatal crash can put a location near the top. Read the counts next to the score: injuries across several crashes show a pattern; a single crash may be one event. Use the **Severity** filter to rank without fatalities, or on fatalities and major injuries alone.
 

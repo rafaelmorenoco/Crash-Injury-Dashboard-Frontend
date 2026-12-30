@@ -95,7 +95,8 @@ FROM
 ```
 
 
-<DateRange
+<DateRangePicker
+  name="date_range"
   start="2014-01-01"
   end={
     (last_record && last_record[0] && last_record[0].end_date)
@@ -128,20 +129,8 @@ FROM
           }).format(twoDaysAgo);
         })()
   }
-  name="date_range"
-  presetRanges={[
-    'Last 7 Days',
-    'Last 30 Days',
-    'Last 90 Days',
-    'Last 6 Months',
-    'Last 12 Months',
-    'Month to Today',
-    'Last Month',
-    'Year to Today',
-    'Last Year',
-    'All Time'
-  ]}
-  defaultValue={'All Time'}
+  presetRanges={['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'Last 6 Months', 'Last 12 Months', 'Month to Date', 'Last Month', 'Year to Date', 'Last Year', 'All Time']}
+  defaultValue="All Time"
 />
 
 <Dropdown

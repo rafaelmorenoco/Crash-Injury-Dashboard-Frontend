@@ -44,8 +44,7 @@ sidebar_link: false
 
 ```sql date_bounds
 -- Earliest selectable date and the default start: five years before the latest record.
--- Returned as a 'YYYY-MM-DD' string: DateRange accepts only that format (or a Date
--- object) and silently falls back to today for anything else.
+-- Returned as a 'YYYY-MM-DD' string, the only format DateRangePicker accepts.
 -- The end date comes from the shared queries/last_record.sql, like the other pages.
 SELECT strftime(MAX(LAST_RECORD)::DATE - INTERVAL 5 YEAR, '%Y-%m-%d') AS start_5y
 FROM crashes.crashes
@@ -368,22 +367,12 @@ Ranks intersections and blocks in DC for impaired driving enforcement. A higher 
 Select a location on the map or a row in the table to see it up close. Select it again to clear. Use the map or the table, not both: clear one selection before starting a new one in the other.
 </Alert>
 
-<DateRange
-start={
-  (date_bounds && date_bounds[0] && date_bounds[0].start_5y)
-  ? `${date_bounds[0].start_5y}`
-  : '2021-01-01'
-}
-end={
-  (last_record && last_record[0] && last_record[0].end_date)
-  ? `${last_record[0].end_date}`
-  : (() => {
-      const twoDaysAgo = new Date(new Date().setDate(new Date().getDate() - 2));
-      return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(twoDaysAgo);
-    })()
-}
+<DateRangePicker
 name="date_range"
-presetRanges={['Last 12 Months', 'Year to Today', 'Last Year', 'All Time']}
+start={date_bounds?.[0]?.start_5y ?? '2021-01-01'}
+end={last_record?.[0]?.end_date}
+presetRanges={['Last 12 Months', 'Year to Date', 'Last Year', 'All Time']}
+defaultValue="All Time"
 description="Defaults to the last five years, the longest range available here ('All Time'). Shorter ranges have fewer crashes and less stable rankings. There is a two-day lag after the latest update."
 />
 

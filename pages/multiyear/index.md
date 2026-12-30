@@ -602,39 +602,11 @@ defaultValue={
     description='Age 120 serves as a placeholder for missing age values in the records. However, missing values will be automatically excluded from the query if the default 0-120 range is changed by the user. To get a count of missing age values, go to the "Age Distribution" page.'
 />
 
-<DateRange
-start="2017-01-01"
-end={
-    (last_record && last_record[0] && last_record[0].end_date)
-    ? `${last_record[0].end_date}`
-    : (() => {
-        const twoDaysAgo = new Date(new Date().setDate(new Date().getDate() - 2));
-        return new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'America/New_York'
-        }).format(twoDaysAgo);
-        })()
-}
-disableAutoDefault={true}
+<DateRangePicker
 name="date_range"
-presetRanges={['Last 7 Days', 'Last 30 Days', 'Month to Today', 'Last Month', 'Year to Today']}
-defaultValue={
-  (() => {
-    const fmt = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/New_York'
-    });
-    // Get today's date in ET as YYYY-MM-DD
-    const todayStr = fmt.format(new Date());
-    const [year, month, day] = todayStr.split('-').map(Number);
-    // First week of the year = Jan 1–9 (ET)
-    const inFirstWeek = (month === 1 && day <= 9);
-    // "Last Year" counts back from the last record. Around New Year the last record
-    // can still be in the prior year (reporting lag); then "Year to Today" covers that year.
-    const lastRecordYear = Number(String(last_record?.[0]?.end_date ?? '').slice(0, 4));
-    const dataStillInPriorYear = lastRecordYear > 0 && lastRecordYear < year;
-    if (!inFirstWeek) return 'Year to Today';
-    return dataStillInPriorYear ? 'Year to Today' : 'Last Year';
-  })()
-}
+start="2017-01-01"
+end={last_record?.[0]?.end_date}
+presetRanges={['Last 7 Days', 'Last 30 Days', 'Month to Date', 'Last Month', 'Year to Date']}
 description="By default, there is a two-day lag after the latest update"
 />
 
@@ -687,28 +659,13 @@ description="By default, there is a two-day lag after the latest update"
     </Group>
 </Grid>
 
-<DateRange
-start={
-  (() => {
-    // Create a date for January 1st of the current year
-    const currentYearStart = new Date(new Date().getFullYear(), 0, 1);
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/New_York'
-    }).format(currentYearStart);
-  })()
-}
-end={
-      (() => {
-        const currentYearEnd = new Date(new Date().getFullYear(), 11, 31);
-        return new Intl.DateTimeFormat('en-CA', {
-          timeZone: 'America/New_York'
-        }).format(currentYearEnd);
-      })()
-    }
-  name="date_range_cy"
-  presetRanges={['Last Year']}
-  defaultValue='Last Year'
-  description="Date range set to the entirety of the previous year"
+<DateRangePicker
+name="date_range_cy"
+start={`${new Date().getFullYear() - 1}-01-01`}
+end={`${new Date().getFullYear()}-12-31`}
+presetRanges={['Last Year']}
+defaultValue="Last Year"
+description="Date range set to the entirety of the previous year"
 />
 <Info description=
     "The date picker considers only your selection of the month and day. For year selection use the year dropdown."
