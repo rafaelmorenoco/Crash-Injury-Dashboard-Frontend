@@ -221,13 +221,13 @@ WITH
     prior_date_label AS (
         SELECT
             CASE
-                -- Averages → "2023⁃2025 Avg", "2023⁃2025 YTD Avg", or "Prior 3-Year Avg"
+                -- Averages → "'23⁃'25 Avg", "'23⁃'25 YTD Avg", or "Prior 3-Year Avg"
                 WHEN (SELECT n FROM compare) > 1 THEN
                     CASE
                         WHEN (SELECT compare_problem FROM offset_period) IS NULL
                          AND (SELECT date_range_label FROM date_info) NOT LIKE '%/%'
-                        THEN (EXTRACT(YEAR FROM prior_start_date) + 1 - (SELECT n FROM compare))::INT::VARCHAR
-                            || '⁃' || EXTRACT(YEAR FROM prior_start_date)::INT::VARCHAR
+                        THEN '''' || RIGHT((EXTRACT(YEAR FROM prior_start_date) + 1 - (SELECT n FROM compare))::INT::VARCHAR, 2)
+                            || '⁃''' || RIGHT(EXTRACT(YEAR FROM prior_start_date)::INT::VARCHAR, 2)
                             || CASE WHEN (SELECT date_range_label FROM date_info) LIKE '%YTD' THEN ' YTD Avg' ELSE ' Avg' END
                         ELSE 'Prior ' || (SELECT n FROM compare)::VARCHAR || '-Year Avg'
                     END
