@@ -971,7 +971,8 @@ echartsOptions={{animation: false}}
 
   <!-- Column 1: Fatalities (YTD vs prior YTD) -->
   <Group>
-    <DateRange
+    <DateRangePicker
+      name="date_range"
       start="2014-01-01"
       end={
         (last_record && last_record[0] && last_record[0].end_date)
@@ -1004,43 +1005,10 @@ echartsOptions={{animation: false}}
               }).format(twoDaysAgo);
             })()
       }
-      name="date_range"
-      presetRanges={[
-        'Last 7 Days',
-        'Last 30 Days',
-        'Last 90 Days',
-        'Last 6 Months',
-        'Last 12 Months',
-        'Month to Today',
-        'Last Month',
-        'Year to Today',
-        'Last Year'
-      ]}
-      defaultValue={
-        (() => {
-          const fmt = new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'America/New_York'
-          });
-          // Get today's date in ET as YYYY-MM-DD
-          const todayStr = fmt.format(new Date());
-          const [year, month, day] = todayStr.split('-').map(Number);
-          // First week of the year = Jan 1–9 (ET)
-          const inFirstWeek = (month === 1 && day <= 9);
-          // Fatal and Major counts for the current year
-          const noFatalThisYear = (has_fatal[0].f_count === 0);
-          const noMajorThisYear = (has_major[0].m_count === 0);
-          // If first week OR (no fatal AND no major) → show Last Year
-          const showLastYear = inFirstWeek || (noFatalThisYear && noMajorThisYear);
-          // "Last Year" counts back from the last record. Around New Year the last record
-          // can still be in the prior year (reporting lag); then "Year to Today" covers that year.
-          const lastRecordYear = Number(String(last_record?.[0]?.end_date ?? '').slice(0, 4));
-          const dataStillInPriorYear = lastRecordYear > 0 && lastRecordYear < year;
-          if (!showLastYear) return 'Year to Today';
-          return dataStillInPriorYear ? 'Year to Today' : 'Last Year';
-        })()
-      }
-      description="By default, there is a two-day lag after the latest update"
+      presetRanges={['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'Last 6 Months', 'Last 12 Months', 'Month to Date', 'Last Month', 'Year to Date', 'Last Year']}
+      noDataThisYear={has_fatal[0].f_count === 0 && has_major[0].m_count === 0}
       title="Fatalities Date Range"
+      description="By default, there is a two-day lag after the latest update"
     />
     <DataTable data={period_comp_fatal} totalRow sort="current_period_sum desc" wrapTitles rowShading title="Fatalities:">
       <Column id="MODE" title="Road User" description="*Fatal Only" wrap=true totalAgg="Total"/>
@@ -1117,46 +1085,14 @@ echartsOptions={{animation: false}}
 
   <!-- Column 2: Major Injuries (YTD vs prior YTD) -->
   <Group>
-      <DateRange
-      start="2017-01-01"
-      end={
-          (last_record && last_record[0] && last_record[0].end_date)
-          ? `${last_record[0].end_date}`
-          : (() => {
-              const twoDaysAgo = new Date(new Date().setDate(new Date().getDate() - 2));
-              return new Intl.DateTimeFormat('en-CA', {
-                  timeZone: 'America/New_York'
-              }).format(twoDaysAgo);
-              })()
-      }
-      disableAutoDefault={true}
-      name="date_range_mi"
-      presetRanges={['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'Last 6 Months', 'Last 12 Months', 'Month to Today', 'Last Month', 'Year to Today', 'Last Year']}
-      defaultValue={
-        (() => {
-          const fmt = new Intl.DateTimeFormat('en-CA', {
-            timeZone: 'America/New_York'
-          });
-          // Get today's date in ET as YYYY-MM-DD
-          const todayStr = fmt.format(new Date());
-          const [year, month, day] = todayStr.split('-').map(Number);
-          // First week of the year = Jan 1–9 (ET)
-          const inFirstWeek = (month === 1 && day <= 9);
-          // Fatal and Major counts for the current year
-          const noFatalThisYear = (has_fatal[0].f_count === 0);
-          const noMajorThisYear = (has_major[0].m_count === 0);
-          // If first week OR (no fatal AND no major) → show Last Year
-          const showLastYear = inFirstWeek || (noFatalThisYear && noMajorThisYear);
-          // "Last Year" counts back from the last record. Around New Year the last record
-          // can still be in the prior year (reporting lag); then "Year to Today" covers that year.
-          const lastRecordYear = Number(String(last_record?.[0]?.end_date ?? '').slice(0, 4));
-          const dataStillInPriorYear = lastRecordYear > 0 && lastRecordYear < year;
-          if (!showLastYear) return 'Year to Today';
-          return dataStillInPriorYear ? 'Year to Today' : 'Last Year';
-        })()
-      }
-      description="By default, there is a two-day lag after the latest update"
-      title="Major Injuries Date Range"
+      <DateRangePicker
+        name="date_range_mi"
+        start="2017-01-01"
+        end={last_record?.[0]?.end_date}
+        presetRanges={['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'Last 6 Months', 'Last 12 Months', 'Month to Date', 'Last Month', 'Year to Date', 'Last Year']}
+        noDataThisYear={has_fatal[0].f_count === 0 && has_major[0].m_count === 0}
+        title="Major Injuries Date Range"
+        description="By default, there is a two-day lag after the latest update"
       />    
       <DataTable data={period_comp_major} totalRow sort="current_period_sum desc" wrapTitles rowShading title="Major Injuries:">
       <Column id="MODE" title="Road User" description="*Fatal Only" wrap=true totalAgg="Total"/>

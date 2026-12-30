@@ -22,9 +22,11 @@
   export let name;
   export let start = '2017-01-01';        // earliest date allowed
   export let end = undefined;             // last record in the data; two days ago (ET) if missing
+  export let title = undefined;           // shown above the control
   export let description = undefined;     // note shown under the date boxes
   export let presetRanges = undefined;    // labels from PRESETS, in display order; all if omitted
   export let defaultValue = undefined;    // a preset label; omit for the default below
+  export let noDataThisYear = false;      // true: the default stays on last year (see below)
 
   const inputs = getInputContext();
 
@@ -61,13 +63,13 @@
     'All Time':       (y, m, d, e) => [minDate, e]
   };
 
-  // Default: Year to Date, except Jan 1-9 (ET), when the page shows the year that
-  // just ended. With the reporting lag the last record can still be in that year,
-  // and then Year to Date already covers it.
-  function defaultPreset(lastRecord) {
+  // Default: Year to Date, except on Jan 1-9 (ET) or while the page has no data yet
+  // this year, when it shows the year that just ended. With the reporting lag the
+  // last record can still be in that year, and then Year to Date already covers it.
+  function defaultPreset(lastRecord, noData) {
     const [year, month, day] = parts(todayET());
-    const inFirstWeek = month === 1 && day <= 9;
-    return inFirstWeek && parts(lastRecord)[0] === year ? 'Last Year' : 'Year to Date';
+    const showLastYear = (month === 1 && day <= 9) || noData;
+    return showLastYear && parts(lastRecord)[0] === year ? 'Last Year' : 'Year to Date';
   }
 
   $: minDate = isDate(start) ? start : '2017-01-01';
@@ -80,10 +82,8 @@
   let open = false;
   let root, dateButton, startBox;
 
-  function presetDates(label, lo, hi) {
-    let [s, e] = PRESETS[label](...parts(hi), hi);
-    if (s < lo) s = lo;                   // never reach before the data starts
-    if (e < s) e = s;
+  function presetDates(label, lo, hi) {   // lo only re-runs All Time when minDate changes
+    const [s, e] = PRESETS[label](...parts(hi), hi);
     return { start: s, end: e };
   }
   function commit(next) {
@@ -94,7 +94,7 @@
 
   // Runs during the site build too, so pages never render without a date range.
   // Re-runs when the last record loads, but leaves typed dates alone.
-  $: active = picked ?? (PRESETS[defaultValue] ? defaultValue : defaultPreset(maxDate));
+  $: active = picked ?? (PRESETS[defaultValue] ? defaultValue : defaultPreset(maxDate, noDataThisYear));
   $: if (active !== 'custom') commit(presetDates(active, minDate, maxDate));
 
   function onPreset(event) {
@@ -122,7 +122,7 @@
     : !isDate(draft.start) ? 'Enter a complete start date.'
     : !isDate(draft.end) ? 'Enter a complete end date.'
     : draft.start < minDate ? `Start date can't be before ${show(minDate)}.`
-    : draft.end > maxDate ? `End date can't be after ${show(maxDate)}, the latest data.`
+    : draft.end > maxDate ? `End date can't be after ${show(maxDate)}.`
     : draft.end < draft.start ? 'End date is before the start date.'
     : '';
 
@@ -139,6 +139,7 @@
 <svelte:window on:pointerdown={(ev) => { if (open && !root.contains(ev.target)) open = false; }} />
 
 <div class="drp print:hidden" bind:this={root}>
+  {#if title}<div class="title">{title}</div>{/if}
   <div class="bar">
     <button type="button" class="dates" bind:this={dateButton} aria-expanded={open}
       aria-label={`Date range: ${long(applied.start)} to ${long(applied.end)}. Change dates`}
@@ -177,6 +178,8 @@
 <style>
   .drp { position: relative; display: inline-block; vertical-align: top; margin: 0.5rem 0.5rem 1rem 0;
          max-width: 100%; font-family: var(--ui-font-family); font-size: 0.75rem; color: var(--base-content); }
+
+  .title { margin-bottom: 0.25rem; font-size: 0.875rem; line-height: 1.25rem; color: var(--base-content-muted, #6b7280); }
 
   /* closed: one joined control, sized like Evidence's DateRange */
   .bar { display: flex; height: 2rem; border: 1px solid var(--base-300, #d1d5db); border-radius: 0.375rem;
