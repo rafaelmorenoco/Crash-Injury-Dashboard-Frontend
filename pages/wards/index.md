@@ -268,6 +268,11 @@ SELECT
         ELSE NULL 
     END AS percentage_change,
     (SELECT date_range_label FROM date_info) AS current_period_range,
+    -- Table column title: "2026 YTD" shortens to "'26 YTD" next to an average
+    (SELECT CASE WHEN n > 1 AND date_range_label NOT LIKE '%/%'
+                 THEN '''' || SUBSTR(date_range_label, 3)
+                 ELSE date_range_label END
+     FROM date_info, compare) AS current_period_title,
     (SELECT prior_date_range_label FROM prior_date_label) AS prior_period_range,
     (SELECT compare_problem FROM offset_period) AS compare_problem,
     CASE 
@@ -459,7 +464,7 @@ defaultValue={
         {/if}
         <DataTable data={period_comp_ward} sort="current_period_sum desc" title="Year Over Year Comparison of {`${mode_severity_selection[0].SEVERITY_SELECTION}`} for {`${mode_severity_selection[0].MODE_SELECTION}`} by Ward" totalRow=true wrapTitles=true rowShading=true>
             <Column id=WARD title="Ward" totalAgg="Total"/>
-            <Column id=current_period_sum title={`${period_comp_ward[0].current_period_range}`} />
+            <Column id=current_period_sum title={`${period_comp_ward[0].current_period_title}`} />
             <Column id=prior_period_sum title={`${period_comp_ward[0].prior_period_range}`} description={inputs.compare_years.value === '1' ? undefined : 'Average counts are rounded using the largest remainder (Hamilton) method, so the wards add up to the total.'} />
             <Column id=difference title="Diff" contentType=delta downIsGood=True />
             <Column id=percentage_change fmt='pct0' title="% Diff" totalAgg={period_comp_ward[0].total_percentage_change} totalFmt='pct0'/> 
