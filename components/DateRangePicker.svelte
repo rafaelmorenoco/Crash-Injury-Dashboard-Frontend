@@ -1,7 +1,8 @@
 <script>
   /*
-    DateRangePicker: replaces Evidence's DateRange. Two labeled date boxes (Start
-    and End), each typeable and with its own calendar, plus a preset menu.
+    DateRangePicker: replaces Evidence's DateRange. Closed, it looks the same: one
+    control, dates on the left and presets on the right. The date side opens two
+    labeled boxes (Start and End), each typeable and with its own calendar.
 
     Writes the same shape as DateRange, so page SQL does not change:
       $inputs[name] = { start: 'YYYY-MM-DD', end: 'YYYY-MM-DD' }
@@ -15,14 +16,13 @@
     To add a preset, add one line to PRESETS below, then list its label in
     presetRanges on the page.
   */
-  import { Info } from '@evidence-dev/core-components';
+  import { tick } from 'svelte';
   import { getInputContext } from '@evidence-dev/sdk/utils/svelte';
 
   export let name;
   export let start = '2017-01-01';        // earliest date allowed
   export let end = undefined;             // last record in the data; two days ago (ET) if missing
-  export let title = undefined;
-  export let description = undefined;
+  export let description = undefined;     // note shown under the date boxes
   export let presetRanges = undefined;    // labels from PRESETS, in display order; all if omitted
   export let defaultValue = undefined;    // a preset label; omit for the default below
 
@@ -40,6 +40,9 @@
     return ymd(...parts(s)) === s;
   };
   const show = (s) => { const [y, m, d] = parts(s); return `${pad(m)}/${pad(d)}/${y}`; };
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const long = (s) => { const [y, m, d] = parts(s); return `${MONTHS[m - 1]} ${d}, ${y}`; };
+  const short = (s) => { const [y, m, d] = parts(s); return `${m}/${d}/${pad(y % 100)}`; };
   const todayET = () => new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'
   }).format(new Date());
@@ -74,7 +77,8 @@
   let picked;                             // preset the user chose; 'custom' for typed dates
   let applied = { start: '', end: '' };   // what the page is using
   let draft = { start: '', end: '' };     // what the boxes show
-  let startBox, endBox;
+  let open = false;
+  let root, dateButton, startBox;
 
   function presetDates(label, lo, hi) {
     let [s, e] = PRESETS[label](...parts(hi), hi);
@@ -82,12 +86,7 @@
     if (e < s) e = s;
     return { start: s, end: e };
   }
-  // The boxes are rewritten only here, never while someone types: a half-typed date
-  // reads as empty, and writing that back would erase what they typed.
   function commit(next) {
-    draft = { ...next };
-    if (startBox) startBox.value = next.start;
-    if (endBox) endBox.value = next.end;
     if (next.start === applied.start && next.end === applied.end) return;
     applied = { ...next };
     $inputs[name] = { ...next };
@@ -101,7 +100,21 @@
   function onPreset(event) {
     if (event.target.value === 'custom') return;
     picked = event.target.value;
-    commit(presetDates(picked, minDate, maxDate));   // also clears unapplied typing
+    open = false;
+  }
+
+  // Opening always starts from the applied range; closing without Apply discards
+  // what was typed. The boxes only report to `draft` and are never written to while
+  // open: a half-typed date reads as empty, and writing that back would erase it.
+  async function openPanel() {
+    draft = { ...applied };
+    open = true;
+    await tick();
+    startBox?.focus();
+  }
+  function closePanel() {
+    open = false;
+    dateButton?.focus();
   }
 
   $: changed = draft.start !== applied.start || draft.end !== applied.end;
@@ -114,69 +127,98 @@
     : '';
 
   function apply() {
-    if (!changed || problem) return;
-    picked = 'custom';
-    commit(draft);
+    if (problem) return;
+    if (changed) {
+      picked = 'custom';
+      commit(draft);
+    }
+    closePanel();
   }
 </script>
 
-<form class="drp print:hidden" novalidate on:submit|preventDefault={apply}>
-  {#if title}<div class="label">{title}</div>{/if}
-  <div class="row">
-    <label class="box">
-      <span>Start</span>
-      <input type="date" bind:this={startBox} value={applied.start} min={minDate} max={maxDate}
-        on:input={(ev) => (draft.start = ev.target.value)} />
-    </label>
-    <label class="box">
-      <span>End</span>
-      <input type="date" bind:this={endBox} value={applied.end} min={minDate} max={maxDate}
-        on:input={(ev) => (draft.end = ev.target.value)} />
-    </label>
-    {#if changed}
-      <button type="submit" disabled={!!problem}>Apply</button>
-    {/if}
+<svelte:window on:pointerdown={(ev) => { if (open && !root.contains(ev.target)) open = false; }} />
+
+<div class="drp print:hidden" bind:this={root}>
+  <div class="bar">
+    <button type="button" class="dates" bind:this={dateButton} aria-expanded={open}
+      aria-label={`Date range: ${long(applied.start)} to ${long(applied.end)}. Change dates`}
+      on:click={() => (open ? closePanel() : openPanel())}>
+      <span class="wide">{long(applied.start)} - {long(applied.end)}</span>
+      <span class="narrow">{short(applied.start)} - {short(applied.end)}</span>
+    </button>
     <select aria-label="Preset date ranges" value={active} on:change={onPreset}>
       {#if active === 'custom'}<option value="custom">Custom</option>{/if}
       {#if active !== 'custom' && !labels.includes(active)}<option value={active}>{active}</option>{/if}
       {#each labels as label}<option value={label}>{label}</option>{/each}
     </select>
-    {#if description}<span class="info"><Info {description} /></span>{/if}
   </div>
-  <div class="problem" role="status">{problem}</div>
-</form>
+
+  {#if open}
+    <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+    <form class="panel" aria-label="Choose dates" novalidate on:submit|preventDefault={apply}
+      on:keydown={(ev) => { if (ev.key === 'Escape') closePanel(); }}>
+      <label>
+        <span>Start</span>
+        <input type="date" bind:this={startBox} value={applied.start} min={minDate} max={maxDate}
+          on:input={(ev) => (draft.start = ev.target.value)} />
+      </label>
+      <label>
+        <span>End</span>
+        <input type="date" value={applied.end} min={minDate} max={maxDate}
+          on:input={(ev) => (draft.end = ev.target.value)} />
+      </label>
+      <button type="submit" class="apply" disabled={!changed || !!problem}>Apply</button>
+      <p class="problem" role="status">{problem}</p>
+      {#if description}<p class="note">{description}</p>{/if}
+    </form>
+  {/if}
+</div>
 
 <style>
-  .drp { display: inline-block; vertical-align: top; margin: 0.5rem 0.5rem 1rem 0;
-         max-width: 100%; font-family: var(--ui-font-family); color: var(--base-content); }
-  .label { font-size: 0.875rem; margin-bottom: 0.25rem; color: var(--base-content-muted, #6b7280); }
-  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
-  .info { display: inline-flex; }
-  .box, select, button { height: 2rem; font-size: 0.75rem; font-weight: 500; border-radius: 0.375rem;
-                         border: 1px solid var(--base-300, #d1d5db); background: var(--base-100, #fff); }
-  .box { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0 0.5rem; }
-  .box span { color: var(--base-content-muted, #6b7280); }
-  .box input { border: 0; padding: 0; background: transparent; color: inherit; font: inherit;
-               outline: none; min-width: 7rem; }
-  .box:focus-within, select:focus-visible, button:focus-visible {
-    outline: 2px solid var(--primary, #2563eb); outline-offset: -1px; }
+  .drp { position: relative; display: inline-block; vertical-align: top; margin: 0.5rem 0.5rem 1rem 0;
+         max-width: 100%; font-family: var(--ui-font-family); font-size: 0.75rem; color: var(--base-content); }
+
+  /* closed: one joined control, sized like Evidence's DateRange */
+  .bar { display: flex; height: 2rem; border: 1px solid var(--base-300, #d1d5db); border-radius: 0.375rem;
+         background: var(--base-100, #fff); box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); }
+  .dates, select { height: 100%; border: 0; background-color: transparent; color: inherit;
+                   font: inherit; font-weight: 500; cursor: pointer; }
+  .dates { padding: 0 0.75rem; white-space: nowrap; border-radius: 0.375rem 0 0 0.375rem;
+           border-right: 1px solid var(--base-300, #d1d5db); }
   /* same up/down caret as Evidence's dropdowns, in a gray that reads on light and dark */
-  select { padding: 0 1.75rem 0 0.75rem; color: inherit; cursor: pointer; appearance: none;
+  select { width: 10rem; min-width: 0; padding: 0 1.75rem 0 0.75rem; border-radius: 0 0.375rem 0.375rem 0; appearance: none;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' fill='none' stroke='%23808080' stroke-width='1.3'%3E%3Cpath d='M2 5l3-3 3 3M2 9l3 3 3-3'/%3E%3C/svg%3E");
     background-repeat: no-repeat; background-position: right 0.6rem center; }
-  button { padding: 0 0.75rem; cursor: pointer; color: #fff;
-           background: var(--primary, #2563eb); border-color: var(--primary, #2563eb); }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .problem { font-size: 0.75rem; margin-top: 0.25rem; color: var(--negative, #dc2626); }
+  .dates:hover, select:hover, .dates[aria-expanded='true'] { background-color: var(--base-200, #f3f4f6); }
+  select option { background-color: var(--base-100, #fff); }
+  .narrow { display: none; }
+
+  /* open: sits above the maps, whose controls go up to z-index 1000 */
+  .panel { position: absolute; top: calc(100% + 0.25rem); left: 0; z-index: 1001; width: 21rem; max-width: calc(100vw - 3rem);
+           display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; padding: 0.75rem;
+           border: 1px solid var(--base-300, #d1d5db); border-radius: 0.375rem;
+           background: var(--base-100, #fff); box-shadow: 0 4px 12px rgb(0 0 0 / 0.12); }
+  .panel label span { display: block; margin-bottom: 0.25rem; font-weight: 500; }
+  .panel input { width: 100%; height: 2rem; padding: 0 0.5rem; font: inherit; color: inherit; background: transparent;
+                 border: 1px solid var(--base-300, #d1d5db); border-radius: 0.375rem; }
+  .apply { grid-column: 1 / -1; height: 2rem; border: 0; border-radius: 0.375rem; font: inherit; font-weight: 500;
+           cursor: pointer; color: #fff; background: var(--primary, #2563eb); }
+  .apply:disabled { opacity: 0.45; cursor: not-allowed; }
+  .panel p { grid-column: 1 / -1; margin: 0; line-height: 1.4; }
+  .problem { color: var(--negative, #dc2626); }
   .problem:empty { display: none; }
+  .note { color: var(--base-content-muted, #6b7280); }
+  .dates:focus-visible, select:focus-visible, .panel input:focus, .apply:focus-visible {
+    outline: 2px solid var(--primary, #2563eb); outline-offset: -1px; }
+
   /* dark mode: Evidence puts theme-dark on <html>; this flips the browser's calendar too */
   :global(.theme-dark) .drp input, :global(.theme-dark) .drp select { color-scheme: dark; }
-  /* phones: boxes stack full width; 16px text keeps iOS from zooming in on focus */
+
+  /* phones: short dates, like Evidence; 16px boxes keep iOS from zooming in on focus */
   @media (max-width: 640px) {
-    .drp { display: block; margin-right: 0; }
-    .box, .drp select, .drp button { flex: 1 1 100%; height: 2.5rem; font-size: 1rem; }
-    .box span { min-width: 2.5rem; }
-    .box input { flex: 1; }
-    .drp select { flex: 1 1 0; }          /* leaves room for the info icon beside it */
+    .wide { display: none; }
+    .narrow { display: inline; }
+    .panel { grid-template-columns: 1fr; }
+    .panel input, .apply { height: 2.5rem; font-size: 1rem; }
   }
 </style>
