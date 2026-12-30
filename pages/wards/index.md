@@ -377,9 +377,9 @@ description="By default, there is a two-day lag after the latest update"
 />
 
 <Dropdown name="compare_years" title="Compare To" defaultValue="1" description="Compares the selected dates with the same dates in earlier years.">
-    <DropdownOption value="1" valueLabel="Prior Year"/>
-    <DropdownOption value="3" valueLabel="Prior 3-Year Avg"/>
-    <DropdownOption value="5" valueLabel="Prior 5-Year Avg"/>
+    <DropdownOption value="1" valueLabel="Prior Year to Date"/>
+    <DropdownOption value="3" valueLabel="Prior 3-Year to Date Avg"/>
+    <DropdownOption value="5" valueLabel="Prior 5-Year to Date Avg"/>
 </Dropdown>
 
 <Dropdown
