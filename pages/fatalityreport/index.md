@@ -49,8 +49,8 @@ filtered AS (
     FROM crashes.crashes
     WHERE replace(MODE, '*', '') IN ${inputs.multi_mode_dd.value}
       AND SEVERITY = 'Fatal'
-      AND REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE) 
-                          AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
+      AND REPORTDATE >= ('${inputs.date_range.start}'::DATE) 
+                          AND REPORTDATE < (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
       AND AGE BETWEEN ${inputs.min_age.value}
                   AND (
                       CASE 
@@ -87,8 +87,8 @@ filtered AS (
     FROM crashes.crashes
     WHERE replace(MODE, '*', '') IN ${inputs.multi_mode_dd.value}
       AND SEVERITY = 'Fatal'
-      AND REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE) 
-                          AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
+      AND REPORTDATE >= ('${inputs.date_range.start}'::DATE) 
+                          AND REPORTDATE < (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
       AND AGE BETWEEN ${inputs.min_age.value}
                   AND (
                       CASE 
@@ -125,8 +125,8 @@ filtered AS (
     FROM crashes.crashes
     WHERE replace(MODE, '*', '') IN ${inputs.multi_mode_dd.value}
       AND SEVERITY = 'Fatal'
-      AND REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE) 
-                          AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
+      AND REPORTDATE >= ('${inputs.date_range.start}'::DATE) 
+                          AND REPORTDATE < (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
       AND AGE BETWEEN ${inputs.min_age.value}
                   AND (
                       CASE 
@@ -165,8 +165,8 @@ normalized AS (
     FROM crashes.crashes
     WHERE replace(MODE, '*', '') IN ${inputs.multi_mode_dd.value}
       AND SEVERITY = 'Fatal'
-      AND REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE) 
-                          AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
+      AND REPORTDATE >= ('${inputs.date_range.start}'::DATE) 
+                          AND REPORTDATE < (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
       AND AGE BETWEEN ${inputs.min_age.value}
                   AND (
                       CASE 
@@ -232,7 +232,7 @@ SELECT
 FROM crashes.crashes
 WHERE replace(MODE, '*', '') IN ${inputs.multi_mode_dd.value}
 AND SEVERITY = 'Fatal'
-AND REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE) AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
+AND REPORTDATE >= ('${inputs.date_range.start}'::DATE) AND REPORTDATE < (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
 AND AGE BETWEEN ${inputs.min_age.value}
                     AND (
                         CASE 
@@ -246,188 +246,188 @@ GROUP BY all;
 ```
 
 ```sql hin_rate
+-- Compares the selected dates with the same dates in earlier years. compare_years:
+-- 1 = the prior year, 3 or 5 = the average of the prior 3 or 5 years.
+-- MATERIALIZED makes DuckDB work out the dates once instead of at every mention (much faster).
 WITH 
--- 0) Flatten HIN tier columns — one row per crash, regardless of how many tiers it overlaps
-crashes_with_tiers AS (
-  SELECT REPORTDATE, SEVERITY, replace(MODE, '*', '') AS MODE, AGE, COUNT
-  FROM crashes.crashes
-  WHERE HIN_TIER_A IS NOT NULL
-     OR HIN_TIER_B IS NOT NULL
-     OR HIN_TIER_C IS NOT NULL
-),
--- 1) Determine the current period bounds
-report_date_range AS (
-  SELECT
-    ('${inputs.date_range.end}'::DATE + INTERVAL '1 day') AS end_date,
-    '${inputs.date_range.start}'::DATE AS start_date
-),
--- 2) Choose prior-window offset based on span length
-offset_period AS (
-  SELECT
-    rdr.start_date,
-    rdr.end_date,
-    CASE 
-      WHEN rdr.end_date > rdr.start_date + INTERVAL '5 year' THEN (SELECT 1/0)
-      WHEN rdr.end_date > rdr.start_date + INTERVAL '4 year' THEN INTERVAL '5 year'
-      WHEN rdr.end_date > rdr.start_date + INTERVAL '3 year' THEN INTERVAL '4 year'
-      WHEN rdr.end_date > rdr.start_date + INTERVAL '2 year' THEN INTERVAL '3 year'
-      WHEN rdr.end_date > rdr.start_date + INTERVAL '1 year' THEN INTERVAL '2 year'
-      ELSE INTERVAL '1 year'
-    END AS interval_offset
-  FROM report_date_range AS rdr
-),
--- 3) Define windows
-current_window AS (
-  SELECT start_date, end_date
-  FROM report_date_range
-),
-prior_window AS (
-  SELECT
-    rdr.start_date - op.interval_offset AS start_date,
-    rdr.end_date   - op.interval_offset AS end_date
-  FROM report_date_range AS rdr
-  CROSS JOIN offset_period AS op
-),
--- 4) Labels for current and prior windows
-date_info AS (
-  SELECT
-    start_date,
-    end_date,
-    CASE
-      WHEN start_date = DATE_TRUNC('year', start_date)
-       AND end_date   = DATE_TRUNC('year', start_date) + INTERVAL '1 year'
-      THEN EXTRACT(YEAR FROM start_date)::VARCHAR
-      WHEN start_date = DATE_TRUNC('year', CURRENT_DATE)
-       AND '${inputs.date_range.end}'::DATE = end_date - INTERVAL '1 day'
-      THEN EXTRACT(YEAR FROM (end_date - INTERVAL '1 day'))::VARCHAR || ' YTD'
-      ELSE
-        strftime(start_date, '%m/%d/%y')
-        || '-'
-        || strftime(end_date - INTERVAL '1 day', '%m/%d/%y')
-    END AS date_range_label,
-    (end_date - start_date) AS date_range_days
-  FROM report_date_range
-),
-prior_date_info AS (
-  SELECT
-    (SELECT start_date FROM date_info) - (SELECT interval_offset FROM offset_period) AS prior_start_date,
-    (SELECT end_date   FROM date_info) - (SELECT interval_offset FROM offset_period) AS prior_end_date
-),
-prior_date_label AS (
-  SELECT
-    CASE
-      WHEN prior_start_date = DATE_TRUNC('year', prior_start_date)
-       AND prior_end_date   = DATE_TRUNC('year', prior_start_date) + INTERVAL '1 year'
-      THEN EXTRACT(YEAR FROM prior_start_date)::VARCHAR
-      WHEN (SELECT start_date FROM date_info) = DATE_TRUNC('year', CURRENT_DATE)
-       AND '${inputs.date_range.end}'::DATE = (SELECT end_date FROM date_info) - INTERVAL '1 day'
-      THEN EXTRACT(YEAR FROM prior_end_date)::VARCHAR || ' YTD'
-      ELSE
-        strftime(prior_start_date,   '%m/%d/%y')
-        || '-'
-        || strftime(prior_end_date - INTERVAL '1 day', '%m/%d/%y')
-    END AS prior_date_range_label
-  FROM prior_date_info
-),
--- 5) Centralize age bounds
-age_bounds AS (
-  SELECT
-    ${inputs.min_age.value}::INTEGER AS min_age,
-    CASE 
-      WHEN ${inputs.min_age.value} <> 0
-       AND ${inputs.max_age.value} = 120
-      THEN 119
-      ELSE ${inputs.max_age.value}
-    END::INTEGER AS max_age
-),
--- 6) Summaries for current and prior
-current_hin AS (
-  SELECT SUM(COUNT) AS injuries_in_hin
-  FROM crashes_with_tiers
-  WHERE
-    SEVERITY = 'Fatal'
-    AND MODE IN ${inputs.multi_mode_dd.value}
-    AND REPORTDATE BETWEEN 
-        (SELECT start_date FROM current_window)
-    AND (SELECT end_date   FROM current_window)
-    AND AGE BETWEEN (SELECT min_age FROM age_bounds) AND (SELECT max_age FROM age_bounds)
-),
-current_total AS (
-  SELECT SUM(COUNT) AS total_injuries
-  FROM (
-    SELECT REPORTDATE, SEVERITY, replace(MODE, '*', '') AS MODE, AGE, COUNT
-    FROM crashes.crashes
-  ) t
-  WHERE
-    SEVERITY = 'Fatal'
-    AND MODE IN ${inputs.multi_mode_dd.value}
-    AND REPORTDATE BETWEEN 
-        (SELECT start_date FROM current_window)
-    AND (SELECT end_date   FROM current_window)
-    AND AGE BETWEEN (SELECT min_age FROM age_bounds) AND (SELECT max_age FROM age_bounds)
-),
-prior_hin AS (
-  SELECT SUM(COUNT) AS injuries_in_hin_prior
-  FROM crashes_with_tiers
-  WHERE
-    SEVERITY = 'Fatal'
-    AND MODE IN ${inputs.multi_mode_dd.value}
-    AND REPORTDATE BETWEEN 
-        (SELECT start_date FROM prior_window)
-    AND (SELECT end_date   FROM prior_window)
-    AND AGE BETWEEN (SELECT min_age FROM age_bounds) AND (SELECT max_age FROM age_bounds)
-),
-prior_total AS (
-  SELECT SUM(COUNT) AS total_injuries_prior
-  FROM (
-    SELECT REPORTDATE, SEVERITY, replace(MODE, '*', '') AS MODE, AGE, COUNT
-    FROM crashes.crashes
-  ) t
-  WHERE
-    SEVERITY = 'Fatal'
-    AND MODE IN ${inputs.multi_mode_dd.value}
-    AND REPORTDATE BETWEEN 
-        (SELECT start_date FROM prior_window)
-    AND (SELECT end_date   FROM prior_window)
-    AND AGE BETWEEN (SELECT min_age FROM age_bounds) AND (SELECT max_age FROM age_bounds)
-),
--- 7) Add first-week flag
-first_week_flag AS (
-  SELECT
-    CASE
-      WHEN extract(month FROM current_date) = 1
-       AND extract(day   FROM current_date) <= 7
-      THEN TRUE
-      ELSE FALSE
-    END AS is_first_week
-)
--- 8) Final output
+    compare AS MATERIALIZED (
+        SELECT '${inputs.compare_years.value}'::INT AS n
+    ),
+    report_date_range AS MATERIALIZED (
+        SELECT
+        '${inputs.date_range.end}'::DATE + INTERVAL '1 day' AS end_date,
+        '${inputs.date_range.start}'::DATE AS start_date
+    ),
+    date_info AS MATERIALIZED (
+        SELECT
+            start_date,
+            end_date,
+            CASE
+                -- Full calendar year → "YYYY"
+                WHEN start_date = DATE_TRUNC('year', start_date)
+                AND end_date   = DATE_TRUNC('year', start_date) + INTERVAL '1 year'
+                THEN EXTRACT(YEAR FROM start_date)::VARCHAR
+                -- Current YTD → "YYYY YTD"
+                WHEN start_date = DATE_TRUNC('year', CURRENT_DATE)
+                AND '${inputs.date_range.end}'::DATE = end_date - INTERVAL '1 day'
+                THEN EXTRACT(YEAR FROM (end_date - INTERVAL '1 day'))::VARCHAR || ' YTD'
+                -- Default formatted range
+                ELSE
+                    strftime(start_date, '%m/%d/%y')
+                    || '-'
+                    || strftime(end_date - INTERVAL '1 day', '%m/%d/%y')
+            END AS date_range_label,
+            (end_date - start_date) AS date_range_days
+        FROM report_date_range
+    ),
+    offset_period AS MATERIALIZED (
+        SELECT
+        start_date,
+        end_date,
+        CASE 
+            WHEN end_date > start_date + INTERVAL '4 year' THEN INTERVAL '5 year'
+            WHEN end_date > start_date + INTERVAL '3 year' THEN INTERVAL '4 year'
+            WHEN end_date > start_date + INTERVAL '2 year' THEN INTERVAL '3 year'
+            WHEN end_date > start_date + INTERVAL '1 year' THEN INTERVAL '2 year'
+            ELSE INTERVAL '1 year'
+        END AS interval_offset,
+        -- Message shown above the table when the comparison can't be made. The prior year
+        -- works for ranges up to 5 years. Averages need one year or less, or the years
+        -- would overlap, and every year inside the data (fatality records start in 2014).
+        CASE
+            WHEN (SELECT n FROM compare) = 1 THEN
+                CASE WHEN end_date > start_date + INTERVAL '5 year'
+                     THEN 'Comparisons need a date range of 5 years or less. Choose a shorter date range.' END
+            WHEN end_date > start_date + INTERVAL '1 year'
+                THEN 'Averages need a date range of one year or less. Choose other dates or a different comparison.'
+            WHEN start_date - TO_YEARS((SELECT n FROM compare)) < DATE '2014-01-01'
+                THEN 'There is not enough history for this average. Fatality records start in 2014. Choose other dates or a different comparison.'
+        END AS compare_problem
+        FROM date_info
+    ),
+    -- One row per earlier period: 1 for the prior year, 3 or 5 for an average
+    prior_windows AS MATERIALIZED (
+        SELECT
+            start_date - k * interval_offset AS window_start,
+            end_date   - k * interval_offset AS window_end
+        FROM offset_period, (SELECT UNNEST(RANGE(1, (SELECT n + 1 FROM compare)))::INT AS k)
+        WHERE compare_problem IS NULL
+    ),
+    -- Every fatality that matches the filters, split by whether it was in the HIN
+    fatalities AS MATERIALIZED (
+        SELECT
+            REPORTDATE,
+            COUNT,
+            (HIN_TIER_A IS NOT NULL OR HIN_TIER_B IS NOT NULL OR HIN_TIER_C IS NOT NULL) AS in_hin
+        FROM crashes.crashes
+        WHERE
+            SEVERITY = 'Fatal'
+            AND replace(MODE, '*', '') IN ${inputs.multi_mode_dd.value}
+            AND AGE BETWEEN ${inputs.min_age.value}
+                        AND (
+                            CASE 
+                                WHEN ${inputs.min_age.value} <> 0 
+                                 AND ${inputs.max_age.value} = 120
+                                THEN 119
+                                ELSE ${inputs.max_age.value}
+                            END
+                        )
+    ),
+    current_period AS (
+        SELECT
+            COALESCE(SUM(COUNT) FILTER (WHERE in_hin), 0) AS injuries_in_hin,
+            COALESCE(SUM(COUNT), 0) AS total_injuries
+        FROM fatalities
+        WHERE REPORTDATE >= (SELECT start_date FROM date_info)
+          AND REPORTDATE <  (SELECT end_date   FROM date_info)
+    ),
+    -- People in all the earlier periods combined
+    prior_sum AS (
+        SELECT
+            g.in_hin,
+            COALESCE(SUM(f.COUNT), 0)::BIGINT AS sum_all
+        FROM (VALUES (TRUE), (FALSE)) g(in_hin)
+        CROSS JOIN prior_windows pw
+        LEFT JOIN fatalities f
+            ON  f.in_hin = g.in_hin
+            AND f.REPORTDATE >= pw.window_start
+            AND f.REPORTDATE <  pw.window_end
+        GROUP BY g.in_hin
+    ),
+    -- Largest remainder (Hamilton) rounding, so in and out of the HIN add up to the
+    -- rounded total. With one prior year nothing changes.
+    prior_ranked AS (
+        SELECT
+            in_hin,
+            sum_all // n AS whole,
+            ROW_NUMBER() OVER (ORDER BY sum_all % n DESC, sum_all DESC, in_hin DESC) AS rn,
+            (ROUND(SUM(sum_all) OVER () / n) - SUM(sum_all // n) OVER ())::BIGINT AS leftover
+        FROM prior_sum, compare
+    ),
+    prior_period AS (
+        SELECT
+            SUM(whole + CASE WHEN rn <= leftover THEN 1 ELSE 0 END) FILTER (WHERE in_hin) AS injuries_in_hin,
+            SUM(whole + CASE WHEN rn <= leftover THEN 1 ELSE 0 END) AS total_injuries
+        FROM prior_ranked
+    ),
+    prior_date_info AS MATERIALIZED (
+        SELECT
+            (SELECT start_date FROM date_info) - (SELECT interval_offset FROM offset_period) AS prior_start_date,
+            (SELECT end_date   FROM date_info) - (SELECT interval_offset FROM offset_period) AS prior_end_date
+    ),
+    prior_date_label AS MATERIALIZED (
+        SELECT
+            CASE
+                -- No comparison possible: don't name dates that aren't being compared
+                WHEN (SELECT n FROM compare) = 1 AND (SELECT compare_problem FROM offset_period) IS NOT NULL
+                THEN 'Prior Period'
+                -- Averages → "'23⁃'25 Avg", "'23⁃'25 YTD Avg", or "Prior 3-Year Avg"
+                WHEN (SELECT n FROM compare) > 1 THEN
+                    CASE
+                        WHEN (SELECT compare_problem FROM offset_period) IS NULL
+                         AND (SELECT date_range_label FROM date_info) NOT LIKE '%/%'
+                        THEN '''' || RIGHT((EXTRACT(YEAR FROM prior_start_date) + 1 - (SELECT n FROM compare))::INT::VARCHAR, 2)
+                            || '⁃''' || RIGHT(EXTRACT(YEAR FROM prior_start_date)::INT::VARCHAR, 2)
+                            || CASE WHEN (SELECT date_range_label FROM date_info) LIKE '%YTD' THEN ' YTD Avg' ELSE ' Avg' END
+                        ELSE 'Prior ' || (SELECT n FROM compare)::VARCHAR || '-Year Avg'
+                    END
+                -- Full calendar year → "YYYY"
+                WHEN prior_start_date = DATE_TRUNC('year', prior_start_date)
+                AND prior_end_date   = DATE_TRUNC('year', prior_start_date) + INTERVAL '1 year'
+                THEN EXTRACT(YEAR FROM prior_start_date)::VARCHAR
+                -- Prior YTD → "YYYY YTD"
+                WHEN (SELECT start_date FROM date_info) = DATE_TRUNC('year', CURRENT_DATE)
+                AND '${inputs.date_range.end}'::DATE = (SELECT end_date FROM date_info) - INTERVAL '1 day'
+                THEN EXTRACT(YEAR FROM prior_end_date)::VARCHAR || ' YTD'
+                -- Default formatted range
+                ELSE
+                    strftime(prior_start_date, '%m/%d/%y')
+                    || '-'
+                    || strftime(prior_end_date - INTERVAL '1 day', '%m/%d/%y')
+            END AS prior_date_range_label
+        FROM prior_date_info
+    ),
+    -- The second row is left out when there is no comparison
+    both_periods AS (
+        SELECT 1 AS period_sort, (SELECT date_range_label FROM date_info) AS period, injuries_in_hin, total_injuries
+        FROM current_period
+        UNION ALL
+        SELECT 2, (SELECT prior_date_range_label FROM prior_date_label), injuries_in_hin, total_injuries
+        FROM prior_period
+        WHERE total_injuries IS NOT NULL
+    )
 SELECT
-  1 AS period_sort,
-  (SELECT date_range_label FROM date_info) AS period,
-  ch.injuries_in_hin,
-  ct.total_injuries,
-  CASE 
-    WHEN ct.total_injuries = 0 THEN NULL
-    ELSE ch.injuries_in_hin * 1.0 / ct.total_injuries
-  END AS proportion_hin,
-  (SELECT is_first_week FROM first_week_flag) AS is_first_week
-FROM current_hin AS ch
-CROSS JOIN current_total AS ct
-UNION ALL
-SELECT
-  2 AS period_sort,
-  (SELECT prior_date_range_label FROM prior_date_label) AS period,
-  ph.injuries_in_hin_prior      AS injuries_in_hin,
-  pt.total_injuries_prior       AS total_injuries,
-  CASE 
-    WHEN pt.total_injuries_prior = 0 THEN NULL
-    ELSE ph.injuries_in_hin_prior * 1.0 / pt.total_injuries_prior
-  END AS proportion_hin,
-  (SELECT is_first_week FROM first_week_flag) AS is_first_week
-FROM prior_hin AS ph
-CROSS JOIN prior_total AS pt
-ORDER BY period_sort;
+    period_sort,
+    period,
+    injuries_in_hin,
+    total_injuries,
+    CASE WHEN total_injuries = 0 THEN NULL
+         ELSE injuries_in_hin * 1.0 / total_injuries END AS proportion_hin,
+    -- Jan 1–9, same as the date picker
+    EXTRACT(MONTH FROM CURRENT_DATE) = 1 AND EXTRACT(DAY FROM CURRENT_DATE) <= 9 AS is_first_week,
+    (SELECT compare_problem FROM offset_period) AS compare_problem
+FROM both_periods
+ORDER BY period_sort
 ```
 
 ```sql ytd_avg
@@ -711,6 +711,12 @@ FROM
   description="By default, there is a two-day lag after the latest update"
 />
 
+<Dropdown name="compare_years" title="Compare To" defaultValue="5" description="Changes the second row of the HIN table. The Year filter controls the bar chart and its average line.">
+    <DropdownOption value="1" valueLabel="Prior Year to Date"/>
+    <DropdownOption value="3" valueLabel="Prior 3-Year to Date Avg"/>
+    <DropdownOption value="5" valueLabel="Prior 5-Year to Date Avg"/>
+</Dropdown>
+
 <Dropdown
     data={unique_mode} 
     name=multi_mode_dd
@@ -781,6 +787,11 @@ FROM
         <Note>
             The purple lines represent DC's High Injury Network
         </Note>
+        {#if hin_rate[0].compare_problem}
+        <Alert status=warning>
+            {hin_rate[0].compare_problem}
+        </Alert>
+        {/if}
         <DataTable data={hin_rate} wrapTitles=true rowShading=true title="Fatalities for {`${mode_selection[0].MODE_SELECTION}`} in HIN vs All Roads in DC">
             <Column id=period />
             <Column id=injuries_in_hin title="In HIN"/>
