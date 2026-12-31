@@ -620,7 +620,8 @@ SELECT
     current_year_sum,
     prior_sum,
     ABS(current_year_sum - prior_sum) AS difference,
-    CASE WHEN prior_sum <> 0 THEN (current_year_sum - prior_sum) / prior_sum END AS percentage_change,
+    -- Rounded to a whole percent, so a change that shows as 0% is flat instead of up or down
+    CASE WHEN prior_sum <> 0 THEN ROUND((current_year_sum - prior_sum) / prior_sum, 2) + 0 END AS percentage_change,
     CASE WHEN current_year_sum > prior_sum THEN 'more'
          WHEN current_year_sum < prior_sum THEN 'fewer'
          ELSE 'no change' END AS difference_text,
@@ -643,7 +644,7 @@ ORDER BY SEVERITY
 echartsOptions={{animation: false}}
 -->
 
-<Dropdown name="compare_years" title="Compare To" defaultValue="5" description="Compares the selected dates with the same dates in earlier years.">
+<Dropdown name="compare_years" title="Compare To" defaultValue="1" description="Compares the selected dates with the same dates in earlier years.">
     <DropdownOption value="1" valueLabel="Prior Year to Date"/>
     <DropdownOption value="3" valueLabel="Prior 3-Year to Date Avg"/>
     <DropdownOption value="5" valueLabel="Prior 5-Year to Date Avg"/>
