@@ -43,11 +43,12 @@ group by 1
 ```sql period_comp_smd
 -- Compares the selected dates with the same dates in earlier years. compare_years:
 -- 1 = the prior year, 3 or 5 = the average of the prior 3 or 5 years.
+-- MATERIALIZED makes DuckDB work out the dates once instead of at every mention (much faster).
 WITH 
-    compare AS (
+    compare AS MATERIALIZED (
         SELECT '${inputs.compare_years.value}'::INT AS n
     ),
-    report_date_range AS (
+    report_date_range AS MATERIALIZED (
         SELECT
         CASE 
             WHEN '${inputs.date_range.end}'::DATE 
@@ -57,7 +58,7 @@ WITH
         END   AS end_date,
         '${inputs.date_range.start}'::DATE AS start_date
     ),
-    date_info AS (
+    date_info AS MATERIALIZED (
         SELECT
             start_date,
             end_date,
@@ -79,7 +80,7 @@ WITH
             (end_date - start_date) AS date_range_days
         FROM report_date_range
     ),
-    offset_period AS (
+    offset_period AS MATERIALIZED (
         SELECT
         start_date,
         end_date,
@@ -105,7 +106,7 @@ WITH
         FROM date_info
     ),
     -- One row per earlier period: 1 for the prior year, 3 or 5 for an average
-    prior_windows AS (
+    prior_windows AS MATERIALIZED (
         SELECT
             start_date - k * interval_offset AS window_start,
             end_date   - k * interval_offset AS window_end
@@ -120,7 +121,7 @@ WITH
         GROUP BY 
             SMD
     ),
-    current_period AS (
+    current_period AS MATERIALIZED (
         SELECT 
             crashes.SMD, 
             SUM(crashes.COUNT) AS sum_count
@@ -132,8 +133,8 @@ WITH
         WHERE 
             crashes.SEVERITY IN ${inputs.multi_severity.value} 
             AND crashes.MODE IN ${inputs.multi_mode_dd.value}
-            AND crashes.REPORTDATE BETWEEN (SELECT start_date FROM date_info)
-            AND (SELECT end_date FROM date_info)
+            AND crashes.REPORTDATE >= (SELECT start_date FROM date_info)
+            AND crashes.REPORTDATE < (SELECT end_date FROM date_info)
             AND crashes.AGE BETWEEN ${inputs.min_age.value}
                                 AND (
                                     CASE 
@@ -158,7 +159,7 @@ WITH
             ON crashes.SMD = ua.SMD
             AND crashes.SEVERITY IN ${inputs.multi_severity.value} 
             AND crashes.MODE IN ${inputs.multi_mode_dd.value}
-            AND crashes.REPORTDATE BETWEEN pw.window_start AND pw.window_end
+            AND crashes.REPORTDATE >= pw.window_start AND crashes.REPORTDATE < pw.window_end
             AND crashes.AGE BETWEEN ${inputs.min_age.value}
                                 AND (
                                     CASE 
@@ -182,18 +183,18 @@ WITH
             (ROUND(SUM(sum_all) OVER () / n) - SUM(sum_all // n) OVER ())::BIGINT AS leftover
         FROM prior_sum, compare
     ),
-    prior_period AS (
+    prior_period AS MATERIALIZED (
         SELECT
             SMD,
             whole + CASE WHEN rn <= leftover THEN 1 ELSE 0 END AS sum_count
         FROM prior_ranked
     ),
-    prior_date_info AS (
+    prior_date_info AS MATERIALIZED (
         SELECT
             (SELECT start_date FROM date_info) - (SELECT interval_offset FROM offset_period) AS prior_start_date,
             (SELECT end_date   FROM date_info) - (SELECT interval_offset FROM offset_period) AS prior_end_date
     ),
-    prior_date_label AS (
+    prior_date_label AS MATERIALIZED (
         SELECT
             CASE
                 -- No comparison possible: don't name dates that aren't being compared
@@ -264,8 +265,8 @@ LEFT JOIN crashes.crashes c
     ON a.SMD = c.SMD
     AND c.MODE IN ${inputs.multi_mode_dd.value}
     AND c.SEVERITY IN ${inputs.multi_severity.value}
-    AND c.REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE)
-    AND (('${inputs.date_range.end}'::DATE)+ INTERVAL '1 day')
+    AND c.REPORTDATE >= ('${inputs.date_range.start}'::DATE)
+    AND c.REPORTDATE < (('${inputs.date_range.end}'::DATE)+ INTERVAL '1 day')
     AND c.AGE BETWEEN ${inputs.min_age.value}
                         AND (
                             CASE 

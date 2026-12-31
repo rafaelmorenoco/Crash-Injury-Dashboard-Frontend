@@ -20,6 +20,106 @@ queries:
 
 {/if}
 
+```sql yoy_text
+-- The two sentences at the top: year to date, one row for Fatal and one for Major.
+-- compare_years: 1 = the prior year, 3 or 5 = the average of the prior 3 or 5 years.
+WITH 
+    compare AS (
+        SELECT '${inputs.compare_years.value}'::INT AS n
+    ),
+    date_range AS (
+        SELECT
+            CASE
+                -- Jan 1–9: stay on the full prior year
+                WHEN EXTRACT(MONTH FROM CURRENT_DATE) = 1
+                 AND EXTRACT(DAY   FROM CURRENT_DATE) <= 9
+                THEN DATE_TRUNC('year', CURRENT_DATE)
+                -- Otherwise: through the last record
+                ELSE MAX(LAST_RECORD)::DATE + INTERVAL '1 day'
+            END AS end_excl
+        FROM crashes.crashes
+    ),
+    params AS (
+        SELECT
+            DATE_TRUNC('year', end_excl - INTERVAL '1 day') AS year_start,
+            end_excl,
+            EXTRACT(YEAR FROM end_excl - INTERVAL '1 day')::INT AS current_year
+        FROM date_range
+    ),
+    -- k = 0 is this year, 1 to n are the years it is compared with
+    windows AS (
+        SELECT
+            k,
+            year_start - TO_YEARS(k) AS window_start,
+            end_excl   - TO_YEARS(k) AS window_end
+        FROM params, (SELECT UNNEST(RANGE(0, (SELECT n + 1 FROM compare)))::INT AS k)
+    ),
+    -- Only the severities in the sentences or in the filter, to keep this fast
+    matched AS (
+        SELECT c.SEVERITY, w.k, c.COUNT
+        FROM (
+            SELECT SEVERITY, REPORTDATE, COUNT
+            FROM crashes.crashes
+            WHERE (SEVERITY IN ('Fatal', 'Major') OR SEVERITY IN ${inputs.multi_severity.value})
+              AND REPORTDATE >= (SELECT MIN(window_start) FROM windows)
+        ) c
+        JOIN windows w
+            ON  c.REPORTDATE >= w.window_start
+            AND c.REPORTDATE <  w.window_end
+    ),
+    counts AS (
+        SELECT
+            s.SEVERITY,
+            s.SEVERITY IN ${inputs.multi_severity.value} AS in_table,
+            COALESCE(SUM(m.COUNT) FILTER (WHERE m.k = 0), 0)::BIGINT AS current_year_sum,
+            COALESCE(SUM(m.COUNT) FILTER (WHERE m.k > 0), 0)::BIGINT AS sum_all
+        FROM (VALUES ('Fatal'), ('Major'), ('Minor')) s(SEVERITY)
+        LEFT JOIN matched m ON m.SEVERITY = s.SEVERITY
+        GROUP BY s.SEVERITY
+    ),
+    -- Round the average the same way as period_comp_severity, over the severities selected
+    -- in the filter, so the sentences and the table show the same number
+    ranked AS (
+        SELECT
+            *,
+            sum_all // n AS whole,
+            ROW_NUMBER() OVER (PARTITION BY in_table ORDER BY sum_all % n DESC, sum_all DESC, SEVERITY) AS rn,
+            (ROUND(SUM(sum_all) OVER (PARTITION BY in_table) / n)
+                - SUM(sum_all // n) OVER (PARTITION BY in_table))::BIGINT AS leftover
+        FROM counts, compare
+    ),
+    rounded AS (
+        SELECT
+            SEVERITY,
+            current_year_sum,
+            CASE WHEN in_table THEN whole + CASE WHEN rn <= leftover THEN 1 ELSE 0 END
+                 ELSE ROUND(sum_all / n)::BIGINT END AS prior_sum
+        FROM ranked
+    )
+SELECT
+    SEVERITY,
+    current_year,
+    current_year_sum,
+    prior_sum,
+    ABS(current_year_sum - prior_sum) AS difference,
+    CASE WHEN prior_sum <> 0 THEN (current_year_sum - prior_sum) / prior_sum END AS percentage_change,
+    CASE WHEN current_year_sum > prior_sum THEN 'more'
+         WHEN current_year_sum < prior_sum THEN 'fewer'
+         ELSE 'no change' END AS difference_text,
+    CASE WHEN current_year_sum = 1 THEN 'has' ELSE 'have' END AS has_have,
+    CASE WHEN SEVERITY = 'Fatal' AND current_year_sum = 1 THEN 'fatality'
+         WHEN SEVERITY = 'Fatal' THEN 'fatalities'
+         WHEN current_year_sum = 1 THEN 'major injury'
+         ELSE 'major injuries' END AS injury_name,
+    CASE n WHEN 1 THEN 'the same period in ' || (current_year - 1)::VARCHAR
+           WHEN 3 THEN 'the last three-years-to-date average'
+           ELSE 'the last five-years-to-date average' END AS compared_to,
+    STRFTIME(end_excl - INTERVAL '1 day', '%m/%d/%y') AS max_report_date_formatted
+FROM rounded, params, compare
+WHERE SEVERITY IN ('Fatal', 'Major')
+ORDER BY SEVERITY
+```
+
 ```sql unique_mode
 select 
     MODE
@@ -45,11 +145,12 @@ group by all
 ```sql period_comp_mode
 -- Compares the selected dates with the same dates in earlier years. compare_years:
 -- 1 = the prior year, 3 or 5 = the average of the prior 3 or 5 years.
+-- MATERIALIZED makes DuckDB work out the dates once instead of at every mention (much faster).
 WITH 
-    compare AS (
+    compare AS MATERIALIZED (
         SELECT '${inputs.compare_years.value}'::INT AS n
     ),
-    report_date_range AS (
+    report_date_range AS MATERIALIZED (
         SELECT
         CASE 
             WHEN '${inputs.date_range.end}'::DATE 
@@ -59,7 +160,7 @@ WITH
         END   AS end_date,
         '${inputs.date_range.start}'::DATE AS start_date
     ),
-    date_info AS (
+    date_info AS MATERIALIZED (
         SELECT
             start_date,
             end_date,
@@ -81,7 +182,7 @@ WITH
             (end_date - start_date) AS date_range_days
         FROM report_date_range
     ),
-    offset_period AS (
+    offset_period AS MATERIALIZED (
         SELECT
         start_date,
         end_date,
@@ -107,7 +208,7 @@ WITH
         FROM date_info
     ),
     -- One row per earlier period: 1 for the prior year, 3 or 5 for an average
-    prior_windows AS (
+    prior_windows AS MATERIALIZED (
         SELECT
             start_date - k * interval_offset AS window_start,
             end_date   - k * interval_offset AS window_end
@@ -118,7 +219,7 @@ WITH
         SELECT DISTINCT MODE
         FROM crashes.crashes
     ),
-    current_period AS (
+    current_period AS MATERIALIZED (
         SELECT 
             MODE,
             SUM(COUNT) AS sum_count
@@ -173,18 +274,18 @@ WITH
             (ROUND(SUM(sum_all) OVER () / n) - SUM(sum_all // n) OVER ())::BIGINT AS leftover
         FROM prior_sum, compare
     ),
-    prior_period AS (
+    prior_period AS MATERIALIZED (
         SELECT
             MODE,
             whole + CASE WHEN rn <= leftover THEN 1 ELSE 0 END AS sum_count
         FROM prior_ranked
     ),
-    prior_date_info AS (
+    prior_date_info AS MATERIALIZED (
         SELECT
             (SELECT start_date FROM date_info) - (SELECT interval_offset FROM offset_period) AS prior_start_date,
             (SELECT end_date   FROM date_info) - (SELECT interval_offset FROM offset_period) AS prior_end_date
     ),
-    prior_date_label AS (
+    prior_date_label AS MATERIALIZED (
         SELECT
             CASE
                 -- No comparison possible: don't name dates that aren't being compared
@@ -265,11 +366,12 @@ ORDER BY bar_order, segment_size DESC, MODE
 ```sql period_comp_severity
 -- Compares the selected dates with the same dates in earlier years. compare_years:
 -- 1 = the prior year, 3 or 5 = the average of the prior 3 or 5 years.
+-- MATERIALIZED makes DuckDB work out the dates once instead of at every mention (much faster).
 WITH 
-    compare AS (
+    compare AS MATERIALIZED (
         SELECT '${inputs.compare_years.value}'::INT AS n
     ),
-    report_date_range AS (
+    report_date_range AS MATERIALIZED (
         SELECT
         CASE 
             WHEN '${inputs.date_range.end}'::DATE 
@@ -279,7 +381,7 @@ WITH
         END   AS end_date,
         '${inputs.date_range.start}'::DATE AS start_date
     ),
-    date_info AS (
+    date_info AS MATERIALIZED (
         SELECT
             start_date,
             end_date,
@@ -301,7 +403,7 @@ WITH
             (end_date - start_date) AS date_range_days
         FROM report_date_range
     ),
-    offset_period AS (
+    offset_period AS MATERIALIZED (
         SELECT
         start_date,
         end_date,
@@ -327,7 +429,7 @@ WITH
         FROM date_info
     ),
     -- One row per earlier period: 1 for the prior year, 3 or 5 for an average
-    prior_windows AS (
+    prior_windows AS MATERIALIZED (
         SELECT
             start_date - k * interval_offset AS window_start,
             end_date   - k * interval_offset AS window_end
@@ -339,7 +441,7 @@ WITH
         FROM crashes.crashes
         WHERE SEVERITY IN ${inputs.multi_severity.value}
     ),
-    current_period AS (
+    current_period AS MATERIALIZED (
         SELECT 
             SEVERITY,
             SUM(COUNT) AS sum_count
@@ -393,18 +495,18 @@ WITH
             (ROUND(SUM(sum_all) OVER () / n) - SUM(sum_all // n) OVER ())::BIGINT AS leftover
         FROM prior_sum, compare
     ),
-    prior_period AS (
+    prior_period AS MATERIALIZED (
         SELECT
             SEVERITY,
             whole + CASE WHEN rn <= leftover THEN 1 ELSE 0 END AS sum_count
         FROM prior_ranked
     ),
-    prior_date_info AS (
+    prior_date_info AS MATERIALIZED (
         SELECT
             (SELECT start_date FROM date_info) - (SELECT interval_offset FROM offset_period) AS prior_start_date,
             (SELECT end_date   FROM date_info) - (SELECT interval_offset FROM offset_period) AS prior_end_date
     ),
-    prior_date_label AS (
+    prior_date_label AS MATERIALIZED (
         SELECT
             CASE
                 -- No comparison possible: don't name dates that aren't being compared
@@ -480,76 +582,6 @@ SELECT SEVERITY, 2 AS bar_order, prior_period_range AS period_range, prior_perio
 FROM comparison
 WHERE compare_problem IS NULL
 ORDER BY bar_order, segment_size DESC, SEVERITY
-```
-
-```sql yoy_text
--- The two sentences at the top: year to date, one row for Fatal and one for Major.
--- compare_years: 1 = the prior year, 3 or 5 = the average of the prior 3 or 5 years.
-WITH 
-    compare AS (
-        SELECT '${inputs.compare_years.value}'::INT AS n
-    ),
-    date_range AS (
-        SELECT
-            CASE
-                -- Jan 1–9: stay on the full prior year
-                WHEN EXTRACT(MONTH FROM CURRENT_DATE) = 1
-                 AND EXTRACT(DAY   FROM CURRENT_DATE) <= 9
-                THEN DATE_TRUNC('year', CURRENT_DATE)
-                -- Otherwise: through the last record
-                ELSE MAX(LAST_RECORD)::DATE + INTERVAL '1 day'
-            END AS end_excl
-        FROM crashes.crashes
-    ),
-    params AS (
-        SELECT
-            DATE_TRUNC('year', end_excl - INTERVAL '1 day') AS year_start,
-            end_excl,
-            EXTRACT(YEAR FROM end_excl - INTERVAL '1 day')::INT AS current_year
-        FROM date_range
-    ),
-    -- k = 0 is this year, 1 to n are the years it is compared with
-    windows AS (
-        SELECT
-            k,
-            year_start - TO_YEARS(k) AS window_start,
-            end_excl   - TO_YEARS(k) AS window_end
-        FROM params, (SELECT UNNEST(RANGE(0, (SELECT n + 1 FROM compare)))::INT AS k)
-    ),
-    counts AS (
-        SELECT
-            s.SEVERITY,
-            COALESCE(SUM(c.COUNT) FILTER (WHERE k = 0), 0)::INT AS current_year_sum,
-            ROUND(COALESCE(SUM(c.COUNT) FILTER (WHERE k > 0), 0) / (SELECT n FROM compare))::INT AS prior_sum
-        FROM (VALUES ('Fatal'), ('Major')) s(SEVERITY)
-        CROSS JOIN windows
-        LEFT JOIN crashes.crashes c
-            ON c.SEVERITY = s.SEVERITY
-            AND c.REPORTDATE >= window_start
-            AND c.REPORTDATE <  window_end
-        GROUP BY s.SEVERITY
-    )
-SELECT
-    SEVERITY,
-    current_year,
-    current_year_sum,
-    prior_sum,
-    ABS(current_year_sum - prior_sum) AS difference,
-    CASE WHEN prior_sum <> 0 THEN (current_year_sum - prior_sum) / prior_sum END AS percentage_change,
-    CASE WHEN current_year_sum > prior_sum THEN 'more'
-         WHEN current_year_sum < prior_sum THEN 'fewer'
-         ELSE 'no change' END AS difference_text,
-    CASE WHEN current_year_sum = 1 THEN 'has' ELSE 'have' END AS has_have,
-    CASE WHEN SEVERITY = 'Fatal' AND current_year_sum = 1 THEN 'fatality'
-         WHEN SEVERITY = 'Fatal' THEN 'fatalities'
-         WHEN current_year_sum = 1 THEN 'major injury'
-         ELSE 'major injuries' END AS injury_name,
-    CASE n WHEN 1 THEN 'the same period in ' || (current_year - 1)::VARCHAR
-           WHEN 3 THEN 'the last three-years-to-date average'
-           ELSE 'the last five-years-to-date average' END AS compared_to,
-    STRFTIME(end_excl - INTERVAL '1 day', '%m/%d/%y') AS max_report_date_formatted
-FROM counts, params, compare
-ORDER BY SEVERITY
 ```
 
 ```sql severity_selection
