@@ -72,7 +72,12 @@ GROUP BY
 ```
 
 ```sql period_comp_anc
+-- Compares the selected dates with the same dates in earlier years. compare_years:
+-- 1 = the prior year, 3 or 5 = the average of the prior 3 or 5 years.
 WITH 
+    compare AS (
+        SELECT '${inputs.compare_years.value}'::INT AS n
+    ),
     report_date_range AS (
         SELECT
         CASE 
@@ -118,8 +123,24 @@ WITH
             WHEN end_date > start_date + INTERVAL '2 year' THEN INTERVAL '3 year'
             WHEN end_date > start_date + INTERVAL '1 year' THEN INTERVAL '2 year'
             ELSE INTERVAL '1 year'
-        END AS interval_offset
+        END AS interval_offset,
+        -- Averages need a range of one year or less, or the years would overlap, and
+        -- every averaged year inside the data (injury records start in 2017)
+        CASE
+            WHEN (SELECT n FROM compare) = 1 THEN NULL
+            WHEN end_date > start_date + INTERVAL '1 year' THEN 'Averages need a date range of one year or less.'
+            WHEN start_date - TO_YEARS((SELECT n FROM compare)) < DATE '2017-01-01'
+                THEN 'There is not enough history for this average. Injury records start in 2017.'
+        END AS compare_problem
         FROM date_info
+    ),
+    -- One row per earlier period: 1 for the prior year, 3 or 5 for an average
+    prior_windows AS (
+        SELECT
+            start_date - k * interval_offset AS window_start,
+            end_date   - k * interval_offset AS window_end
+        FROM offset_period, (SELECT UNNEST(RANGE(1, (SELECT n + 1 FROM compare)))::INT AS k)
+        WHERE compare_problem IS NULL
     ),
     unique_anc AS (
         SELECT 
@@ -155,23 +176,19 @@ WITH
         GROUP BY 
             crashes.ANC
     ), 
-    prior_period AS (
+    -- People in all the earlier periods combined
+    prior_sum AS (
         SELECT 
-            crashes.ANC, 
-            SUM(crashes.COUNT) AS sum_count
+            ua.ANC, 
+            COALESCE(SUM(crashes.COUNT), 0)::BIGINT AS sum_all
         FROM 
-            crashes.crashes 
-        JOIN 
-            unique_anc ua 
+            unique_anc ua
+        CROSS JOIN prior_windows pw
+        LEFT JOIN crashes.crashes 
             ON crashes.ANC = ua.ANC
-        WHERE 
-            crashes.SEVERITY IN ${inputs.multi_severity.value} 
+            AND crashes.SEVERITY IN ${inputs.multi_severity.value} 
             AND crashes.MODE IN ${inputs.multi_mode_dd.value}
-            AND crashes.REPORTDATE BETWEEN (
-                    (SELECT start_date FROM date_info) - (SELECT interval_offset FROM offset_period)
-                ) AND (
-                    (SELECT end_date FROM date_info) - (SELECT interval_offset FROM offset_period)
-                )
+            AND crashes.REPORTDATE BETWEEN pw.window_start AND pw.window_end
             AND crashes.AGE BETWEEN ${inputs.min_age.value}
                                 AND (
                                     CASE 
@@ -182,7 +199,24 @@ WITH
                                     END
                                     )
         GROUP BY 
-            crashes.ANC
+            ua.ANC
+    ),
+    -- Largest remainder (Hamilton) rounding: every ANC gets the whole part of its
+    -- average, then the ANCs with the largest remainders get one more until the ANCs
+    -- add up to the rounded citywide average. With one prior year nothing changes.
+    prior_ranked AS (
+        SELECT
+            ANC,
+            sum_all // n AS whole,
+            ROW_NUMBER() OVER (ORDER BY sum_all % n DESC, sum_all DESC, ANC) AS rn,
+            (ROUND(SUM(sum_all) OVER () / n) - SUM(sum_all // n) OVER ())::BIGINT AS leftover
+        FROM prior_sum, compare
+    ),
+    prior_period AS (
+        SELECT
+            ANC,
+            whole + CASE WHEN rn <= leftover THEN 1 ELSE 0 END AS sum_count
+        FROM prior_ranked
     ),
     prior_date_info AS (
         SELECT
@@ -192,6 +226,16 @@ WITH
     prior_date_label AS (
         SELECT
             CASE
+                -- Averages → "'23⁃'25 Avg", "'23⁃'25 YTD Avg", or "Prior 3-Year Avg"
+                WHEN (SELECT n FROM compare) > 1 THEN
+                    CASE
+                        WHEN (SELECT compare_problem FROM offset_period) IS NULL
+                         AND (SELECT date_range_label FROM date_info) NOT LIKE '%/%'
+                        THEN '''' || RIGHT((EXTRACT(YEAR FROM prior_start_date) + 1 - (SELECT n FROM compare))::INT::VARCHAR, 2)
+                            || '⁃''' || RIGHT(EXTRACT(YEAR FROM prior_start_date)::INT::VARCHAR, 2)
+                            || CASE WHEN (SELECT date_range_label FROM date_info) LIKE '%YTD' THEN ' YTD Avg' ELSE ' Avg' END
+                        ELSE 'Prior ' || (SELECT n FROM compare)::VARCHAR || '-Year Avg'
+                    END
                 -- Full calendar year → "YYYY"
                 WHEN prior_start_date = DATE_TRUNC('year', prior_start_date)
                 AND prior_end_date   = DATE_TRUNC('year', prior_start_date) + INTERVAL '1 year'
@@ -214,8 +258,8 @@ SELECT
     mas.ANC,
     '/anc/' || mas.ANC AS link,
     COALESCE(cp.sum_count, 0) AS current_period_sum, 
-    COALESCE(pp.sum_count, 0) AS prior_period_sum, 
-    COALESCE(cp.sum_count, 0) - COALESCE(pp.sum_count, 0) AS difference,
+    pp.sum_count AS prior_period_sum,      -- empty when compare_problem is set
+    COALESCE(cp.sum_count, 0) - pp.sum_count AS difference,
     CASE 
         WHEN COALESCE(cp.sum_count, 0) = 0 THEN NULL
         WHEN COALESCE(pp.sum_count, 0) != 0 THEN 
@@ -224,6 +268,12 @@ SELECT
         ELSE NULL 
     END AS percentage_change,
     (SELECT date_range_label FROM date_info) AS current_period_range,
+    -- Table column title: "2026 YTD" shortens to "'26 YTD" next to an average
+    (SELECT CASE WHEN n > 1 AND date_range_label NOT LIKE '%/%'
+                 THEN '''' || SUBSTR(date_range_label, 3)
+                 ELSE date_range_label END
+     FROM date_info, compare) AS current_period_title,
+    (SELECT compare_problem FROM offset_period) AS compare_problem,
     (SELECT prior_date_range_label FROM prior_date_label) AS prior_period_range
 FROM 
     unique_anc mas
@@ -322,6 +372,12 @@ presetRanges={['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'Last 6 Months', '
 description="By default, there is a two-day lag after the latest update"
 />
 
+<Dropdown name="compare_years" title="Compare To" defaultValue="1" description="Compares the selected dates with the same dates in earlier years.">
+    <DropdownOption value="1" valueLabel="Prior Year to Date"/>
+    <DropdownOption value="3" valueLabel="Prior 3-Year to Date Avg"/>
+    <DropdownOption value="5" valueLabel="Prior 5-Year to Date Avg"/>
+</Dropdown>
+
 <Dropdown
 data={unique_severity}
 name="multi_severity"
@@ -396,10 +452,15 @@ defaultValue={
         </Note>
     </Group>
     <Group>
+        {#if period_comp_anc[0].compare_problem}
+        <Alert status=warning>
+            {period_comp_anc[0].compare_problem} Choose other dates or a different comparison.
+        </Alert>
+        {/if}
         <DataTable data={period_comp_anc} sort="current_period_sum desc" title="Year Over Year Comparison of {mode_severity_selection[0].SEVERITY_SELECTION} for {mode_severity_selection[0].MODE_SELECTION} by ANC" search=true wrapTitles=true rowShading=true link=link >
             <Column id=ANC title="ANC"/>
-            <Column id=current_period_sum title={`${period_comp_anc[0].current_period_range}`} />
-            <Column id=prior_period_sum title={`${period_comp_anc[0].prior_period_range}`}  />
+            <Column id=current_period_sum title={`${period_comp_anc[0].current_period_title}`} />
+            <Column id=prior_period_sum title={`${period_comp_anc[0].prior_period_range}`} description={inputs.compare_years.value === '1' ? undefined : 'Average counts are rounded using the largest remainder (Hamilton) method, so the ANCs add up to the citywide average.'} />
             <Column id=difference title="Diff" contentType=delta downIsGood=True />
             <Column id=percentage_change fmt='pct0' title="% Diff"/> 
         </DataTable>
