@@ -84,20 +84,23 @@ WITH
         start_date,
         end_date,
         CASE 
-            WHEN end_date > start_date + INTERVAL '5 year' THEN (SELECT 1/0)  -- guard: >5 yrs
             WHEN end_date > start_date + INTERVAL '4 year' THEN INTERVAL '5 year'
             WHEN end_date > start_date + INTERVAL '3 year' THEN INTERVAL '4 year'
             WHEN end_date > start_date + INTERVAL '2 year' THEN INTERVAL '3 year'
             WHEN end_date > start_date + INTERVAL '1 year' THEN INTERVAL '2 year'
             ELSE INTERVAL '1 year'
         END AS interval_offset,
-        -- Averages need a range of one year or less, or the years would overlap, and
-        -- every averaged year inside the data (injury records start in 2017)
+        -- Message shown above the table when the comparison can't be made. The prior year
+        -- works for ranges up to 5 years. Averages need one year or less, or the years
+        -- would overlap, and every year inside the data (injury records start in 2017).
         CASE
-            WHEN (SELECT n FROM compare) = 1 THEN NULL
-            WHEN end_date > start_date + INTERVAL '1 year' THEN 'Averages need a date range of one year or less.'
+            WHEN (SELECT n FROM compare) = 1 THEN
+                CASE WHEN end_date > start_date + INTERVAL '5 year'
+                     THEN 'Comparisons need a date range of 5 years or less. Choose a shorter date range.' END
+            WHEN end_date > start_date + INTERVAL '1 year'
+                THEN 'Averages need a date range of one year or less. Choose other dates or a different comparison.'
             WHEN start_date - TO_YEARS((SELECT n FROM compare)) < DATE '2017-01-01'
-                THEN 'There is not enough history for this average. Injury records start in 2017.'
+                THEN 'There is not enough history for this average. Injury records start in 2017. Choose other dates or a different comparison.'
         END AS compare_problem
         FROM date_info
     ),
@@ -193,6 +196,9 @@ WITH
     prior_date_label AS (
         SELECT
             CASE
+                -- No comparison possible: don't name dates that aren't being compared
+                WHEN (SELECT n FROM compare) = 1 AND (SELECT compare_problem FROM offset_period) IS NOT NULL
+                THEN 'Prior Period'
                 -- Averages → "'23⁃'25 Avg", "'23⁃'25 YTD Avg", or "Prior 3-Year Avg"
                 WHEN (SELECT n FROM compare) > 1 THEN
                     CASE
@@ -447,7 +453,7 @@ defaultValue={
     <Group>
         {#if period_comp_smd[0].compare_problem}
         <Alert status=warning>
-            {period_comp_smd[0].compare_problem} Choose other dates or a different comparison.
+            {period_comp_smd[0].compare_problem}
         </Alert>
         {/if}
         <DataTable data={period_comp_smd} sort="current_period_sum desc" title="Year Over Year Comparison of {`${mode_severity_selection[0].SEVERITY_SELECTION}`} for {`${mode_severity_selection[0].MODE_SELECTION}`} by SMD" search=true wrapTitles=true rowShading=true >
@@ -458,7 +464,7 @@ defaultValue={
             <Column id=percentage_change fmt='pct0' title="% Diff"/> 
         </DataTable>
         <Note>
-            The latest crash record in the dataset is from <Value data={last_record} column="latest_record"/> and the data was last updated on <Value data={last_record} column="latest_update"/> hrs. This lag factors into prior period comparisons. The maximum comparison period is 5 years.
+            The latest crash record in the dataset is from <Value data={last_record} column="latest_record"/> and the data was last updated on <Value data={last_record} column="latest_update"/> hrs. This lag factors into prior period comparisons.
         </Note>
     </Group>
 </Grid>
