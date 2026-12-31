@@ -35,8 +35,8 @@ filtered AS (
     FROM crashes.crashes
     WHERE replace(MODE, '*', '') IN ${inputs.multi_mode_dd.value}
       AND SEVERITY = 'Fatal'
-      AND REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE) 
-                          AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
+      AND REPORTDATE >= ('${inputs.date_range.start}'::DATE) 
+                          AND REPORTDATE < (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
       AND AGE BETWEEN ${inputs.min_age.value}
                   AND (
                       CASE 
@@ -73,8 +73,8 @@ filtered AS (
     FROM crashes.crashes
     WHERE replace(MODE, '*', '') IN ${inputs.multi_mode_dd.value}
       AND SEVERITY = 'Fatal'
-      AND REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE) 
-                          AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
+      AND REPORTDATE >= ('${inputs.date_range.start}'::DATE) 
+                          AND REPORTDATE < (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
       AND AGE BETWEEN ${inputs.min_age.value}
                   AND (
                       CASE 
@@ -111,8 +111,8 @@ filtered AS (
     FROM crashes.crashes
     WHERE replace(MODE, '*', '') IN ${inputs.multi_mode_dd.value}
       AND SEVERITY = 'Fatal'
-      AND REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE) 
-                          AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
+      AND REPORTDATE >= ('${inputs.date_range.start}'::DATE) 
+                          AND REPORTDATE < (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
       AND AGE BETWEEN ${inputs.min_age.value}
                   AND (
                       CASE 
@@ -149,86 +149,89 @@ from dc_boundary.dc_boundary
 group by 1
 ```
 
-```sql yoy_text_fatal
-WITH date_range AS (
-    SELECT
-        CASE
-            -- First week of any year → freeze to last year's final date
-            WHEN extract(month FROM current_date) = 1
-             AND extract(day FROM current_date) <= 9
-            THEN (date_trunc('year', current_date) - INTERVAL '1 day')::DATE
-            -- Normal freeze logic: yesterday unless data is already current
-            WHEN MAX(LAST_RECORD)::date = (current_date - INTERVAL '1 day')
-                THEN MAX(LAST_RECORD)::date + INTERVAL '1 day'
-            ELSE MAX(LAST_RECORD)::date + INTERVAL '1 day'
-        END AS max_report_date
-    FROM crashes.crashes
-),
--- Count Fatal crashes in the current year (based on frozen date)
-fatal_counts AS (
-    SELECT
-        SUM(c.COUNT) AS fatal_this_year
-    FROM crashes.crashes c
-    CROSS JOIN date_range dr
-    WHERE c.SEVERITY = 'Fatal'
-      AND EXTRACT(YEAR FROM c.REPORTDATE) = EXTRACT(YEAR FROM dr.max_report_date)
-),
-params AS (
-    SELECT
-        date_trunc('year', dr.max_report_date) AS current_year_start,
-        dr.max_report_date AS current_year_end,
-        date_trunc('year', dr.max_report_date - interval '1 year') AS prior_year_start,
-        dr.max_report_date - interval '1 year' AS prior_year_end,
-        extract(year FROM dr.max_report_date) AS current_year,
-        extract(year FROM dr.max_report_date - interval '1 year') AS year_prior,
-        -- inFirstWeek OR noFatalThisYear
-        CASE
-            WHEN (
-                -- First week of data: Jan 1–9
-                (extract(month FROM current_date) = 1 AND extract(day FROM current_date) <= 9)
-                OR
-                -- Fallback: no Fatal crashes yet this year
-                (SELECT fatal_this_year FROM fatal_counts) = 0
-            )
-            THEN TRUE
-            ELSE FALSE
-        END AS is_first_week
-    FROM date_range dr
-),
-yearly_counts AS (
-    SELECT
-        SUM(CASE WHEN cr.REPORTDATE BETWEEN p.current_year_start AND p.current_year_end
-                 THEN cr.COUNT ELSE 0 END) AS current_year_sum,
-        SUM(CASE WHEN cr.REPORTDATE BETWEEN p.prior_year_start AND p.prior_year_end
-                 THEN cr.COUNT ELSE 0 END) AS prior_year_sum
-    FROM crashes.crashes AS cr
-    CROSS JOIN params p
-    WHERE cr.SEVERITY = 'Fatal'
-      AND cr.REPORTDATE >= p.prior_year_start
-      AND cr.REPORTDATE <= p.current_year_end
-)
+```sql yoy_text
+-- The sentence at the top: fatalities, year to date.
+-- compare_years: 1 = the prior year, 3 or 5 = the average of the prior 3 or 5 years.
+WITH 
+    compare AS MATERIALIZED (
+        SELECT '${inputs.compare_years.value}'::INT AS n
+    ),
+    last_day AS MATERIALIZED (
+        SELECT MAX(LAST_RECORD)::DATE AS last_record FROM crashes.crashes
+    ),
+    params AS MATERIALIZED (
+        SELECT
+            SEVERITY,
+            DATE_TRUNC('year', end_excl - INTERVAL '1 day') AS year_start,
+            end_excl,
+            EXTRACT(YEAR FROM end_excl - INTERVAL '1 day')::INT AS current_year
+        FROM (
+            SELECT
+                s.SEVERITY,
+                CASE
+                    -- Jan 1–9: stay on the full prior year
+                    WHEN EXTRACT(MONTH FROM CURRENT_DATE) = 1
+                     AND EXTRACT(DAY   FROM CURRENT_DATE) <= 9
+                    THEN DATE_TRUNC('year', CURRENT_DATE)
+                    -- Fatalities run one day past the last record, like the date picker,
+                    -- unless the last record is already yesterday's
+                    WHEN s.SEVERITY = 'Fatal' AND last_record < CURRENT_DATE - 1
+                    THEN last_record + INTERVAL '2 day'
+                    ELSE last_record + INTERVAL '1 day'
+                END AS end_excl
+            FROM (VALUES ('Fatal')) s(SEVERITY), last_day
+        )
+    ),
+    -- k = 0 is this year, 1 to n are the years it is compared with
+    windows AS MATERIALIZED (
+        SELECT
+            SEVERITY,
+            k,
+            year_start - TO_YEARS(k) AS window_start,
+            end_excl   - TO_YEARS(k) AS window_end
+        FROM params, (SELECT UNNEST(RANGE(0, (SELECT n + 1 FROM compare)))::INT AS k)
+    ),
+    counts AS (
+        SELECT
+            w.SEVERITY,
+            COALESCE(SUM(c.COUNT) FILTER (WHERE w.k = 0), 0)::BIGINT AS current_year_sum,
+            ROUND(COALESCE(SUM(c.COUNT) FILTER (WHERE w.k > 0), 0) / (SELECT n FROM compare))::BIGINT AS prior_sum
+        FROM windows w
+        LEFT JOIN crashes.crashes c
+            ON  c.SEVERITY = w.SEVERITY
+            AND c.REPORTDATE >= w.window_start
+            AND c.REPORTDATE <  w.window_end
+        GROUP BY w.SEVERITY
+    ),
+    -- Year-end wording: Jan 1–9, or nothing recorded yet this year
+    first_week AS (
+        SELECT
+            (EXTRACT(MONTH FROM CURRENT_DATE) = 1 AND EXTRACT(DAY FROM CURRENT_DATE) <= 9)
+            OR (SELECT SUM(current_year_sum) = 0 FROM counts) AS is_first_week
+    )
 SELECT
-    'Fatal' AS severity,
-    yc.current_year_sum,
-    yc.prior_year_sum,
-    ABS(yc.current_year_sum - yc.prior_year_sum) AS difference,
-    CASE WHEN yc.prior_year_sum <> 0
-         THEN ((yc.current_year_sum - yc.prior_year_sum)::numeric / yc.prior_year_sum)
-         ELSE NULL END AS percentage_change,
-    CASE WHEN (yc.current_year_sum - yc.prior_year_sum) > 0 THEN 'an increase of'
-         WHEN (yc.current_year_sum - yc.prior_year_sum) < 0 THEN 'a decrease of'
-         ELSE NULL END AS percentage_change_text,
-    CASE WHEN (yc.current_year_sum - yc.prior_year_sum) > 0 THEN 'more'
-         WHEN (yc.current_year_sum - yc.prior_year_sum) < 0 THEN 'fewer'
+    SEVERITY,
+    current_year,
+    current_year_sum,
+    prior_sum,
+    ABS(current_year_sum - prior_sum) AS difference,
+    CASE WHEN prior_sum <> 0 THEN (current_year_sum - prior_sum) / prior_sum END AS percentage_change,
+    CASE WHEN current_year_sum > prior_sum THEN 'more'
+         WHEN current_year_sum < prior_sum THEN 'fewer'
          ELSE 'no change' END AS difference_text,
-    p.current_year,
-    p.year_prior,
-    CASE WHEN yc.current_year_sum = 1 THEN 'has' ELSE 'have' END AS has_have,
-    CASE WHEN yc.current_year_sum = 1 THEN 'fatality' ELSE 'fatalities' END AS fatality,
-    strftime(p.current_year_end, '%m/%d/%y') AS max_report_date_formatted,
-    p.is_first_week
-FROM yearly_counts yc
-CROSS JOIN params p;
+    CASE WHEN current_year_sum = 1 THEN 'has' ELSE 'have' END AS has_have,
+    CASE WHEN SEVERITY = 'Fatal' AND current_year_sum = 1 THEN 'fatality'
+         WHEN SEVERITY = 'Fatal' THEN 'fatalities'
+         WHEN current_year_sum = 1 THEN 'major injury'
+         ELSE 'major injuries' END AS injury_name,
+    CASE n WHEN 1 THEN 'the same period in ' || (current_year - 1)::VARCHAR
+           WHEN 3 THEN 'the last three-years-to-date average'
+           ELSE 'the last five-years-to-date average' END AS compared_to,
+    STRFTIME(end_excl - INTERVAL '1 day', '%m/%d/%y') AS max_report_date_formatted,
+    is_first_week
+FROM counts
+JOIN params USING (SEVERITY), compare, first_week
+ORDER BY SEVERITY
 ```
 
 ```sql inc_map
@@ -250,7 +253,7 @@ SELECT
 FROM crashes.crashes
 WHERE replace(MODE, '*', '') IN ${inputs.multi_mode_dd.value}
 AND SEVERITY = 'Fatal'
-AND REPORTDATE BETWEEN ('${inputs.date_range.start}'::DATE) AND (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
+AND REPORTDATE >= ('${inputs.date_range.start}'::DATE) AND REPORTDATE < (('${inputs.date_range.end}'::DATE) + INTERVAL '1 day')
 AND AGE BETWEEN ${inputs.min_age.value}
                     AND (
                         CASE 
@@ -306,46 +309,39 @@ FROM
   total_modes_cte;
 ```
 
+{#if yoy_shown.length}
 <ul class="markdown">
-  {#if yoy_text_fatal[0].is_first_week}
+  {#if yoy_shown[0].is_first_week}
     <li>
-      In <Value data={yoy_text_fatal} column="current_year" fmt="####"/> there
-      were {yoy_text_fatal[0].current_year_sum}
-      <Value data={yoy_text_fatal} column="fatality"/>
-      among all road users,
-      {yoy_text_fatal[0].difference}
-      <Value data={yoy_text_fatal} column="difference_text"/>
+      In {yoy_shown[0].current_year} there were {yoy_shown[0].current_year_sum}
+      {yoy_shown[0].injury_name} among all road users,
+      {yoy_shown[0].difference} {yoy_shown[0].difference_text}
       (<Delta
-        data={yoy_text_fatal}
+        data={yoy_shown}
+        row=0
         column="percentage_change"
         fmt="0%;-0%;0%"
         downIsGood={true}
       />)
-      compared to the same period in
-      <Value data={yoy_text_fatal} column="year_prior" fmt="####."/>
+      compared to {yoy_shown[0].compared_to}.
     </li>
   {:else}
     <li>
-      As of
-      <Value data={yoy_text_fatal} column="max_report_date_formatted"/> there
-      <Value data={yoy_text_fatal} column="has_have"/> been
-      {yoy_text_fatal[0].current_year_sum}
-      <Value data={yoy_text_fatal} column="fatality"/>
-      among all road users in
-      <Value data={yoy_text_fatal} column="current_year" fmt='####","'/>
-      {yoy_text_fatal[0].difference}
-      <Value data={yoy_text_fatal} column="difference_text"/>
+      As of {yoy_shown[0].max_report_date_formatted} there {yoy_shown[0].has_have} been {yoy_shown[0].current_year_sum}
+      {yoy_shown[0].injury_name} among all road users in {yoy_shown[0].current_year},
+      {yoy_shown[0].difference} {yoy_shown[0].difference_text}
       (<Delta
-        data={yoy_text_fatal}
+        data={yoy_shown}
+        row=0
         column="percentage_change"
         fmt="0%;-0%;0%"
         downIsGood={true}
       />)
-      compared to the same period in
-      <Value data={yoy_text_fatal} column="year_prior" fmt="####."/>
+      compared to {yoy_shown[0].compared_to}.
     </li>
   {/if}
 </ul>
+{/if}
 
 <DateRangePicker
   name="date_range"
@@ -385,6 +381,12 @@ FROM
   noDataThisYear={has_fatal[0].f_count === 0}
 />
 
+<Dropdown name="compare_years" title="Compare To" defaultValue="5" description="Changes what the year-to-date sentence at the top compares with. The map, table and charts are not affected.">
+    <DropdownOption value="1" valueLabel="Prior Year to Date"/>
+    <DropdownOption value="3" valueLabel="Prior 3-Year to Date Avg"/>
+    <DropdownOption value="5" valueLabel="Prior 5-Year to Date Avg"/>
+</Dropdown>
+
 <Dropdown
     data={unique_mode} 
     name=multi_mode_dd
@@ -413,6 +415,10 @@ FROM
 />
 
 <script>
+  // Keep the last sentences on screen while a new comparison loads
+  let yoy_shown = [];
+  $: if (yoy_text?.[0]?.compared_to) yoy_shown = Array.from(yoy_text);
+
   let isDesktop = false;
 
   onMount(() => {
