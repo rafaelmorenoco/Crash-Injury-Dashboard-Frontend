@@ -3,15 +3,18 @@ title: Traffic Fatalities
 queries:
    - fatality: fatality.sql
    - last_record: last_record.sql
+   - year_end: year_end.sql
    - age_range: age_range.sql
    - has_fatal: has_fatal.sql   
 sidebar_link: false
 ---
-{#if hin_rate[0].is_first_week}
+{#if year_end[0].show_heading}
   <span style="font-size: 1.4rem; font-weight: 700;">
-    <Value data={hin_rate} column="period"/> Year-End
+    {year_end[0].year} Year-End (Preliminary)
   </span>
-{:else}
+  <Note>
+    Some crash reports arrive late, so these numbers may still change.
+  </Note>
 {/if}
 
 ```sql fatality_with_link
@@ -268,7 +271,7 @@ WITH
                 AND end_date   = DATE_TRUNC('year', start_date) + INTERVAL '1 year'
                 THEN EXTRACT(YEAR FROM start_date)::VARCHAR
                 -- Current YTD → "YYYY YTD"
-                WHEN start_date = DATE_TRUNC('year', CURRENT_DATE)
+                WHEN start_date = DATE_TRUNC('year', (SELECT MAX(LAST_RECORD) FROM crashes.crashes)::DATE)
                 AND '${inputs.date_range.end}'::DATE = end_date - INTERVAL '1 day'
                 THEN EXTRACT(YEAR FROM (end_date - INTERVAL '1 day'))::VARCHAR || ' YTD'
                 -- Default formatted range
@@ -396,7 +399,7 @@ WITH
                 AND prior_end_date   = DATE_TRUNC('year', prior_start_date) + INTERVAL '1 year'
                 THEN EXTRACT(YEAR FROM prior_start_date)::VARCHAR
                 -- Prior YTD → "YYYY YTD"
-                WHEN (SELECT start_date FROM date_info) = DATE_TRUNC('year', CURRENT_DATE)
+                WHEN (SELECT start_date FROM date_info) = DATE_TRUNC('year', (SELECT MAX(LAST_RECORD) FROM crashes.crashes)::DATE)
                 AND '${inputs.date_range.end}'::DATE = (SELECT end_date FROM date_info) - INTERVAL '1 day'
                 THEN EXTRACT(YEAR FROM prior_end_date)::VARCHAR || ' YTD'
                 -- Default formatted range
@@ -423,8 +426,6 @@ SELECT
     total_injuries,
     CASE WHEN total_injuries = 0 THEN NULL
          ELSE injuries_in_hin * 1.0 / total_injuries END AS proportion_hin,
-    -- Jan 1–9, same as the date picker
-    EXTRACT(MONTH FROM CURRENT_DATE) = 1 AND EXTRACT(DAY FROM CURRENT_DATE) <= 9 AS is_first_week,
     (SELECT compare_problem FROM offset_period) AS compare_problem
 FROM both_periods
 ORDER BY period_sort
@@ -683,18 +684,19 @@ FROM
           });
           // Parse YYYY-MM-DD string explicitly
           const [year, month, day] = last_record[0].end_date.split('-').map(Number);
-          const recordDate = new Date(year, month - 1, day);
+          const recordDate = new Date(year, month - 1, day, 12);  // noon, so the time zone can't shift the day
           // Compute yesterday
           const yesterday = new Date();
           yesterday.setDate(yesterday.getDate() - 1);
           const recordStr = fmt.format(recordDate);
           const yesterdayStr = fmt.format(yesterday);
-          if (recordStr === yesterdayStr) {
-            // If record date is yesterday, just return it
+          const lastYear = year < Number(fmt.format(new Date()).slice(0, 4));
+          if (recordStr === yesterdayStr || lastYear) {
+            // If record date is yesterday, or still in last year, just return it
             return recordStr;
           } else {
             // Otherwise add one day
-            const plusOne = new Date(year, month - 1, day + 1);
+            const plusOne = new Date(year, month - 1, day + 1, 12);
             return fmt.format(plusOne);
           }
         })()
