@@ -212,16 +212,13 @@ SELECT
     'Fatal' AS severity,
     yc.current_year_sum,
     yc.prior_year_sum,
-    ABS(yc.current_year_sum - yc.prior_year_sum) AS difference,
+    yc.current_year_sum - yc.prior_year_sum AS difference,
     CASE WHEN yc.prior_year_sum <> 0
          THEN ((yc.current_year_sum - yc.prior_year_sum)::numeric / yc.prior_year_sum)
          ELSE NULL END AS percentage_change,
     CASE WHEN (yc.current_year_sum - yc.prior_year_sum) > 0 THEN 'an increase of'
          WHEN (yc.current_year_sum - yc.prior_year_sum) < 0 THEN 'a decrease of'
          ELSE NULL END AS percentage_change_text,
-    CASE WHEN (yc.current_year_sum - yc.prior_year_sum) > 0 THEN 'more'
-         WHEN (yc.current_year_sum - yc.prior_year_sum) < 0 THEN 'fewer'
-         ELSE 'no change' END AS difference_text,
     p.current_year,
     p.year_prior,
     CASE WHEN yc.current_year_sum = 1 THEN 'has' ELSE 'have' END AS has_have,
@@ -314,14 +311,7 @@ FROM
       were {yoy_text_fatal[0].current_year_sum}
       <Value data={yoy_text_fatal} column="fatality"/>
       among all road users,
-      {yoy_text_fatal[0].difference}
-      <Value data={yoy_text_fatal} column="difference_text"/>
-      (<Delta
-        data={yoy_text_fatal}
-        column="percentage_change"
-        fmt="0%;-0%;0%"
-        downIsGood={true}
-      />)
+      <ChangeText difference={yoy_text_fatal[0].difference} percent={yoy_text_fatal[0].percentage_change}/>
       compared to the same period in
       <Value data={yoy_text_fatal} column="year_prior" fmt="####."/>
     </li>
@@ -334,14 +324,7 @@ FROM
       <Value data={yoy_text_fatal} column="fatality"/>
       among all road users in
       <Value data={yoy_text_fatal} column="current_year" fmt='####","'/>
-      {yoy_text_fatal[0].difference}
-      <Value data={yoy_text_fatal} column="difference_text"/>
-      (<Delta
-        data={yoy_text_fatal}
-        column="percentage_change"
-        fmt="0%;-0%;0%"
-        downIsGood={true}
-      />)
+      <ChangeText difference={yoy_text_fatal[0].difference} percent={yoy_text_fatal[0].percentage_change}/>
       compared to the same period in
       <Value data={yoy_text_fatal} column="year_prior" fmt="####."/>
     </li>

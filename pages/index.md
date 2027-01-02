@@ -10,14 +10,14 @@ queries:
 <Tabs>
 <Tab label="{`${yoy_text_fatal_3ytd[0].current_year_label}`} vs {`${yoy_text_fatal_3ytd[0].prior_period_label}`}">
 
-    - As of <Value data={yoy_text_fatal_3ytd} column="max_report_date_formatted"/> there <Value data={yoy_text_fatal_3ytd} column="has_have"/> been {yoy_text_fatal_3ytd[0].current_year_sum} <Value data={yoy_text_fatal_3ytd} column="fatality"/> among all road users in <Value data={yoy_text_fatal_3ytd} column="current_year" fmt='####","'/>  {Number(yoy_text_fatal_3ytd[0].difference).toFixed(0)} <Value data={yoy_text_fatal_3ytd} column="difference_text"/> (<Delta data={yoy_text_fatal_3ytd} column="percentage_change" fmt="0%;-0%;0%" downIsGood=True neutralMin=-0.00 neutralMax=0.00/>) compared to the last three-years-to-date average.
-    - As of <Value data={yoy_text_major_injury_3ytd} column="max_report_date_formatted"/> there <Value data={yoy_text_major_injury_3ytd} column="has_have"/> been {yoy_text_major_injury_3ytd[0].current_year_sum} <Value data={yoy_text_major_injury_3ytd} column="major_injury"/> among all road users in <Value data={yoy_text_major_injury_3ytd} column="current_year" fmt='####","'/>   {Number(yoy_text_major_injury_3ytd[0].difference).toFixed(0)} <Value data={yoy_text_major_injury_3ytd} column="difference_text"/> (<Delta data={yoy_text_major_injury_3ytd} column="percentage_change" fmt="0%;-0%;0%" downIsGood=True neutralMin=-0.00 neutralMax=0.00/>) compared to the last three-years-to-date average.
+    - As of <Value data={yoy_text_fatal_3ytd} column="max_report_date_formatted"/> there <Value data={yoy_text_fatal_3ytd} column="has_have"/> been {yoy_text_fatal_3ytd[0].current_year_sum} <Value data={yoy_text_fatal_3ytd} column="fatality"/> among all road users in <Value data={yoy_text_fatal_3ytd} column="current_year" fmt='####","'/>  <ChangeText difference={yoy_text_fatal_3ytd[0].difference} percent={yoy_text_fatal_3ytd[0].percentage_change}/> compared to the last three-years-to-date average.
+    - As of <Value data={yoy_text_major_injury_3ytd} column="max_report_date_formatted"/> there <Value data={yoy_text_major_injury_3ytd} column="has_have"/> been {yoy_text_major_injury_3ytd[0].current_year_sum} <Value data={yoy_text_major_injury_3ytd} column="major_injury"/> among all road users in <Value data={yoy_text_major_injury_3ytd} column="current_year" fmt='####","'/>   <ChangeText difference={yoy_text_major_injury_3ytd[0].difference} percent={yoy_text_major_injury_3ytd[0].percentage_change}/> compared to the last three-years-to-date average.
 
 </Tab>
 <Tab label="{`${yoy_text_fatal_3ytd[0].current_year_label}`} vs {`${yoy_text_fatal_3ytd[0].last_year_label}`} YTD">
 
-    - As of <Value data={yoy_text_fatal} column="max_report_date_formatted"/> there <Value data={yoy_text_fatal} column="has_have"/> been {yoy_text_fatal[0].current_year_sum} <Value data={yoy_text_fatal} column="fatality"/> among all road users in <Value data={yoy_text_fatal} column="current_year" fmt='####","'/>   {yoy_text_fatal[0].difference} <Value data={yoy_text_fatal} column="difference_text"/> (<Delta data={yoy_text_fatal} column="percentage_change" fmt="0%;-0%;0%" downIsGood=True neutralMin=-0.00 neutralMax=0.00/>) compared to the same period in <Value data={yoy_text_fatal} column="year_prior" fmt="####."/>
-    - As of <Value data={yoy_text_major_injury} column="max_report_date_formatted"/> there <Value data={yoy_text_major_injury} column="has_have"/> been {yoy_text_major_injury[0].current_year_sum} <Value data={yoy_text_major_injury} column="major_injury"/> among all road users in <Value data={yoy_text_major_injury} column="current_year" fmt='####","'/>   {yoy_text_major_injury[0].difference} <Value data={yoy_text_major_injury} column="difference_text"/> (<Delta data={yoy_text_major_injury} column="percentage_change" fmt="0%;-0%;0%" downIsGood=True neutralMin=-0.00 neutralMax=0.00/>) compared to the same period in <Value data={yoy_text_major_injury} column="year_prior" fmt="####."/>
+    - As of <Value data={yoy_text_fatal} column="max_report_date_formatted"/> there <Value data={yoy_text_fatal} column="has_have"/> been {yoy_text_fatal[0].current_year_sum} <Value data={yoy_text_fatal} column="fatality"/> among all road users in <Value data={yoy_text_fatal} column="current_year" fmt='####","'/>   <ChangeText difference={yoy_text_fatal[0].difference} percent={yoy_text_fatal[0].percentage_change}/> compared to the same period in <Value data={yoy_text_fatal} column="year_prior" fmt="####."/>
+    - As of <Value data={yoy_text_major_injury} column="max_report_date_formatted"/> there <Value data={yoy_text_major_injury} column="has_have"/> been {yoy_text_major_injury[0].current_year_sum} <Value data={yoy_text_major_injury} column="major_injury"/> among all road users in <Value data={yoy_text_major_injury} column="current_year" fmt='####","'/>   <ChangeText difference={yoy_text_major_injury[0].difference} percent={yoy_text_major_injury[0].percentage_change}/> compared to the same period in <Value data={yoy_text_major_injury} column="year_prior" fmt="####."/>
 
 </Tab>
 </Tabs>
@@ -1539,16 +1539,13 @@ SELECT
     'Fatal' AS severity,
     yc.current_year_sum,
     yc.prior_year_sum,
-    ABS(yc.current_year_sum - yc.prior_year_sum) AS difference,
+    yc.current_year_sum - yc.prior_year_sum AS difference,
     CASE WHEN yc.prior_year_sum <> 0
          THEN ((yc.current_year_sum - yc.prior_year_sum)::numeric / yc.prior_year_sum)
          ELSE NULL END AS percentage_change,
     CASE WHEN (yc.current_year_sum - yc.prior_year_sum) > 0 THEN 'an increase of'
          WHEN (yc.current_year_sum - yc.prior_year_sum) < 0 THEN 'a decrease of'
          ELSE NULL END AS percentage_change_text,
-    CASE WHEN (yc.current_year_sum - yc.prior_year_sum) > 0 THEN 'more'
-         WHEN (yc.current_year_sum - yc.prior_year_sum) < 0 THEN 'fewer'
-         ELSE 'no change' END AS difference_text,
     p.current_year,
     p.year_prior,
     CASE WHEN yc.current_year_sum = 1 THEN 'has' ELSE 'have' END AS has_have,
@@ -1661,16 +1658,13 @@ SELECT
     'Fatal' AS severity,
     cy.current_year_sum,
     pa.prior_3yr_avg_sum,
-    ABS(cy.current_year_sum - pa.prior_3yr_avg_sum) AS difference,
+    cy.current_year_sum - pa.prior_3yr_avg_sum AS difference,
     CASE WHEN pa.prior_3yr_avg_sum <> 0
          THEN (cy.current_year_sum - pa.prior_3yr_avg_sum) / pa.prior_3yr_avg_sum
          ELSE NULL END AS percentage_change,
     CASE WHEN (cy.current_year_sum - pa.prior_3yr_avg_sum) > 0 THEN 'an increase of'
          WHEN (cy.current_year_sum - pa.prior_3yr_avg_sum) < 0 THEN 'a decrease of'
          ELSE NULL END AS percentage_change_text,
-    CASE WHEN (cy.current_year_sum - pa.prior_3yr_avg_sum) > 0 THEN 'more'
-         WHEN (cy.current_year_sum - pa.prior_3yr_avg_sum) < 0 THEN 'fewer'
-         ELSE 'no change' END AS difference_text,
     p.current_year,
     '''' || RIGHT(CAST(p.current_year AS VARCHAR), 2) AS current_year_label,
     '''' || RIGHT(CAST(p.current_year - 3 AS VARCHAR), 2)
@@ -1765,16 +1759,13 @@ SELECT
     'Major' AS severity,
     yc.current_year_sum,
     yc.prior_year_sum,
-    ABS(yc.current_year_sum - yc.prior_year_sum) AS difference,
+    yc.current_year_sum - yc.prior_year_sum AS difference,
     CASE WHEN yc.prior_year_sum <> 0
          THEN ((yc.current_year_sum - yc.prior_year_sum)::numeric / yc.prior_year_sum)
          ELSE NULL END AS percentage_change,
     CASE WHEN (yc.current_year_sum - yc.prior_year_sum) > 0 THEN 'an increase of'
          WHEN (yc.current_year_sum - yc.prior_year_sum) < 0 THEN 'a decrease of'
          ELSE NULL END AS percentage_change_text,
-    CASE WHEN (yc.current_year_sum - yc.prior_year_sum) > 0 THEN 'more'
-         WHEN (yc.current_year_sum - yc.prior_year_sum) < 0 THEN 'fewer'
-         ELSE 'no change' END AS difference_text,
     p.current_year,
     p.year_prior,
     CASE WHEN yc.current_year_sum = 1 THEN 'has' ELSE 'have' END AS has_have,
@@ -1887,16 +1878,13 @@ SELECT
     'Major' AS severity,
     cy.current_year_sum,
     pa.prior_3yr_avg_sum,
-    ABS(cy.current_year_sum - pa.prior_3yr_avg_sum) AS difference,
+    cy.current_year_sum - pa.prior_3yr_avg_sum AS difference,
     CASE WHEN pa.prior_3yr_avg_sum <> 0
          THEN (cy.current_year_sum - pa.prior_3yr_avg_sum) / pa.prior_3yr_avg_sum
          ELSE NULL END AS percentage_change,
     CASE WHEN (cy.current_year_sum - pa.prior_3yr_avg_sum) > 0 THEN 'an increase of'
          WHEN (cy.current_year_sum - pa.prior_3yr_avg_sum) < 0 THEN 'a decrease of'
          ELSE NULL END AS percentage_change_text,
-    CASE WHEN (cy.current_year_sum - pa.prior_3yr_avg_sum) > 0 THEN 'more'
-         WHEN (cy.current_year_sum - pa.prior_3yr_avg_sum) < 0 THEN 'fewer'
-         ELSE 'no change' END AS difference_text,
     p.current_year,
     -- 'YY label for current year
     '''' || RIGHT(CAST(p.current_year AS VARCHAR), 2) AS current_year_label,
