@@ -215,12 +215,9 @@ SELECT
     current_year,
     current_year_sum,
     prior_sum,
-    ABS(current_year_sum - prior_sum) AS difference,
+    current_year_sum - prior_sum AS difference,
     -- Rounded to a whole percent, so a change that shows as 0% is flat instead of up or down
     CASE WHEN prior_sum <> 0 THEN ROUND((current_year_sum - prior_sum) / prior_sum, 2) + 0 END AS percentage_change,
-    CASE WHEN current_year_sum > prior_sum THEN 'more'
-         WHEN current_year_sum < prior_sum THEN 'fewer'
-         ELSE 'no change' END AS difference_text,
     CASE WHEN current_year_sum = 1 THEN 'has' ELSE 'have' END AS has_have,
     CASE WHEN SEVERITY = 'Fatal' AND current_year_sum = 1 THEN 'fatality'
          WHEN SEVERITY = 'Fatal' THEN 'fatalities'
@@ -317,28 +314,14 @@ FROM
     <li>
       In {yoy_shown[0].current_year} there were {yoy_shown[0].current_year_sum}
       {yoy_shown[0].injury_name} among all road users,
-      {yoy_shown[0].difference} {yoy_shown[0].difference_text}
-      (<Delta
-        data={yoy_shown}
-        row=0
-        column="percentage_change"
-        fmt="0%;-0%;0%"
-        downIsGood={true}
-      />)
+      <ChangeText difference={yoy_shown[0].difference} percent={yoy_shown[0].percentage_change}/>
       compared to {yoy_shown[0].compared_to}.
     </li>
   {:else}
     <li>
       As of {yoy_shown[0].max_report_date_formatted} there {yoy_shown[0].has_have} been {yoy_shown[0].current_year_sum}
       {yoy_shown[0].injury_name} among all road users in {yoy_shown[0].current_year},
-      {yoy_shown[0].difference} {yoy_shown[0].difference_text}
-      (<Delta
-        data={yoy_shown}
-        row=0
-        column="percentage_change"
-        fmt="0%;-0%;0%"
-        downIsGood={true}
-      />)
+      <ChangeText difference={yoy_shown[0].difference} percent={yoy_shown[0].percentage_change}/>
       compared to {yoy_shown[0].compared_to}.
     </li>
   {/if}
