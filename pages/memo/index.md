@@ -112,12 +112,12 @@ FROM
           yesterday.setDate(yesterday.getDate() - 1);
           const recordStr = fmt.format(recordDate);
           const yesterdayStr = fmt.format(yesterday);
-          const lastYear = year < Number(fmt.format(new Date()).slice(0, 4));
-          if (recordStr === yesterdayStr || lastYear) {
-            // If record date is yesterday, or still in last year, just return it
+          if (recordStr === yesterdayStr || recordStr.endsWith('-12-31')) {
+            // Already yesterday, or Dec 31 (don't cross into the new year): keep it
             return recordStr;
           } else {
-            // Otherwise add one day
+            // Otherwise add one day: fatalities are logged by hand within a day,
+            // while the injury records lag two
             const plusOne = new Date(year, month - 1, day + 1, 12);
             return fmt.format(plusOne);
           }
