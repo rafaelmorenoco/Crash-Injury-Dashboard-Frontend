@@ -156,10 +156,10 @@ WITH date_range AS (
             -- First week of any year → freeze to last year's final date
             WHEN extract(month FROM current_date) = 1
              AND extract(day FROM current_date) <= 9
-            THEN LEAST((date_trunc('year', current_date) - INTERVAL '1 day')::DATE, MAX(LAST_RECORD)::DATE)
+            THEN LEAST((date_trunc('year', current_date) - INTERVAL '1 day')::DATE, MAX(LAST_RECORD)::DATE + 1)
             -- Normal freeze logic: yesterday unless data is already current
             WHEN MAX(LAST_RECORD)::date = (current_date - INTERVAL '1 day')
-                THEN MAX(LAST_RECORD)::date + INTERVAL '1 day'
+                THEN MAX(LAST_RECORD)::date
             ELSE MAX(LAST_RECORD)::date + INTERVAL '1 day'
         END AS max_report_date
     FROM crashes.crashes
@@ -364,12 +364,12 @@ FROM
           yesterday.setDate(yesterday.getDate() - 1);
           const recordStr = fmt.format(recordDate);
           const yesterdayStr = fmt.format(yesterday);
-          const lastYear = year < Number(fmt.format(new Date()).slice(0, 4));
-          if (recordStr === yesterdayStr || lastYear) {
-            // If record date is yesterday, or still in last year, just return it
+          if (recordStr === yesterdayStr || recordStr.endsWith('-12-31')) {
+            // Already yesterday, or Dec 31 (don't cross into the new year): keep it
             return recordStr;
           } else {
-            // Otherwise add one day
+            // Otherwise add one day: fatalities are logged by hand within a day,
+            // while the injury records lag two
             const plusOne = new Date(year, month - 1, day + 1, 12);
             return fmt.format(plusOne);
           }
